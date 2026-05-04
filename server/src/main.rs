@@ -265,9 +265,13 @@ fn render_vis_page(name: &str) -> String {
 <title>{name}</title>
 {COMMON_STYLE}
 <style>
-#ref-bar{{font-size:0.8em;color:#aaa;padding:4px 0 10px;min-height:1.4em}}
-.loading{{color:#888;padding:2em;text-align:center}}
+.panel {{ margin-bottom: 10px; }}
+.panel-title {{ font-size: 0.78em; color: #888; margin: 0 0 2px 6px; }}
+.uplot {{ width: 100% !important; }}
+.loading {{ color: #888; padding: 2em; text-align: center; }}
+#ref-bar {{ font-size: 0.8em; color: #aaa; padding: 2px 0 8px; min-height: 1.2em; }}
 </style>
+{UPLOT_CSS}
 </head>
 <body>
 <h1 style="font-size:1em;word-break:break-all">{name}</h1>
@@ -275,170 +279,154 @@ fn render_vis_page(name: &str) -> String {
 <div id="ref-bar">Click any chart to set reference time</div>
 <div id="charts"><p class="loading">Loading data…</p></div>
 
-{PLOTLY_JS}
+{UPLOT_JS}
 <script>
 (async () => {{
   const resp = await fetch('/api/data/{name}');
-  if (!resp.ok) {{ document.getElementById('charts').innerHTML = '<p style="color:red">Failed to load data.</p>'; return; }}
+  if (!resp.ok) {{
+    document.getElementById('charts').innerHTML = '<p style="color:red">Failed to load data.</p>';
+    return;
+  }}
   const d = await resp.json();
 
   const container = document.getElementById('charts');
   container.innerHTML = '';
 
-  // Build panel list: {{ title, ylabel, x: [...dates], y: [...numbers], color, width }}
-  const panels = [];
+  let refTimeS = null; // reference timestamp in seconds (uPlot x unit)
 
-  const ms2date = ms => new Date(ms);
+  // Shared x-range for linked zoom/pan
+  let sharedRange = null;
 
-  if (d.locations && d.locations.length > 0) {{
-    panels.push({{
-      title: 'Speed', ylabel: 'km/h',
-      x: d.locations.map(l => ms2date(l.time_ms)),
-      y: d.locations.map(l => l.speed_kmh),
-      color: 'steelblue', width: 1.5,
+  const charts = [];
+
+  function fmtHMS(s) {{
+    const d = new Date(s * 1000);
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+    const ss = String(d.getUTCSeconds()).padStart(2, '0');
+    const ms = String(d.getUTCMilliseconds()).padStart(3, '0');
+    return `${{hh}}:${{mm}}:${{ss}}.${{ms}}`;
+  }}
+
+  function fmtDelta(s) {{
+    if (refTimeS === null) return '–';
+    const diff = s - refTimeS;
+    const sign = diff >= 0 ? '+' : '-';
+    const abs  = Math.abs(diff);
+    const ms   = Math.round(abs * 1000) % 1000;
+    const sec  = Math.floor(abs) % 60;
+    const min  = Math.floor(abs / 60);
+    return `${{sign}}${{min}}:${{String(sec).padStart(2,'0')}}.${{String(ms).padStart(3,'0')}}`;
+  }}
+
+  function makeChart(title, color, lineWidth, xs, ys) {{
+    if (!xs || xs.length === 0) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'panel';
+    const lbl = document.createElement('div');
+    lbl.className = 'panel-title';
+    lbl.textContent = title;
+    wrap.appendChild(lbl);
+    container.appendChild(wrap);
+
+    const rangeKw = sharedRange ? {{ min: sharedRange[0], max: sharedRange[1] }} : {{}};
+
+    const u = new uPlot({{
+      width:  container.clientWidth || (window.innerWidth - 40),
+      height: 200,
+      cursor: {{ sync: {{ key: 'foil' }} }},
+      scales: {{ x: {{ time: false, ...rangeKw }} }},
+      axes: [
+        {{
+          values: (_u, ticks) => ticks.map(fmtHMS),
+          size: 70,
+          ticks: {{ show: true }},
+        }},
+        {{ size: 65 }},
+      ],
+      series: [
+        {{
+          label: 'time',
+          value: (_u, v) => v == null ? '–' : `${{fmtHMS(v)}}  Δ${{fmtDelta(v)}}`,
+        }},
+        {{
+          label: title,
+          stroke: color,
+          width: lineWidth,
+          value: (_u, v) => v == null ? '–' : v.toFixed(3),
+        }},
+      ],
+    }}, [xs, ys], wrap);
+
+    // Capture shared range from the first chart
+    if (!sharedRange) {{
+      sharedRange = [xs[0], xs[xs.length - 1]];
+    }}
+
+    // Click → set reference time
+    wrap.addEventListener('click', () => {{
+      const idx = u.cursor.idx;
+      if (idx != null && xs[idx] != null) {{
+        refTimeS = xs[idx];
+        document.getElementById('ref-bar').textContent =
+          `Reference: ${{fmtHMS(refTimeS)}}  (hover shows Δt from here)`;
+        // Force tooltip redraw on all charts
+        charts.forEach(c => c.redraw());
+      }}
     }});
+
+    charts.push(u);
+    return u;
+  }}
+
+  // Convert ms → seconds (uPlot x unit)
+  const ms2s = arr => arr.map(v => v / 1000);
+
+  // ── Speed ────────────────────────────────────────────────────────────────
+  if (d.locations && d.locations.length > 0) {{
+    makeChart('Speed (km/h)', 'steelblue', 1.5,
+      ms2s(d.locations.map(l => l.time_ms)),
+      d.locations.map(l => l.speed_kmh));
+
     const withEle = d.locations.filter(l => l.ele != null);
     if (withEle.length > 0) {{
-      panels.push({{
-        title: 'Altitude', ylabel: 'm',
-        x: withEle.map(l => ms2date(l.time_ms)),
-        y: withEle.map(l => l.ele),
-        color: 'saddlebrown', width: 1.5,
-      }});
+      makeChart('Altitude (m)', 'saddlebrown', 1.5,
+        ms2s(withEle.map(l => l.time_ms)),
+        withEle.map(l => l.ele));
     }}
   }}
 
+  // ── Heart Rate ───────────────────────────────────────────────────────────
   if (d.heart_rates && d.heart_rates.length > 0) {{
-    panels.push({{
-      title: 'Heart Rate', ylabel: 'bpm',
-      x: d.heart_rates.map(r => ms2date(r.time_ms)),
-      y: d.heart_rates.map(r => r.bpm),
-      color: 'crimson', width: 1.5, markers: true,
-    }});
+    makeChart('Heart Rate (bpm)', 'crimson', 1.5,
+      ms2s(d.heart_rates.map(r => r.time_ms)),
+      d.heart_rates.map(r => r.bpm));
   }}
 
+  // ── Acceleration ─────────────────────────────────────────────────────────
   if (d.accelerations && d.accelerations.length > 0) {{
-    const ax = d.accelerations.map(a => ms2date(a.time_ms));
-    for (const [key, color, label] of [
-      ['x','steelblue','Acceleration X'],
-      ['y','darkorange','Acceleration Y'],
-      ['z','seagreen','Acceleration Z'],
-    ]) {{
-      panels.push({{ title: label, ylabel: 'g', x: ax, y: d.accelerations.map(a => a[key]), color, width: 0.8 }});
-    }}
-    panels.push({{
-      title: 'Acceleration |a|', ylabel: 'g',
-      x: ax, y: d.accelerations.map(a => a.mag),
-      color: 'mediumpurple', width: 0.8,
-    }});
+    const t = ms2s(d.accelerations.map(a => a.time_ms));
+    makeChart('Accel X (g)', 'steelblue',    0.8, t, d.accelerations.map(a => a.x));
+    makeChart('Accel Y (g)', 'darkorange',   0.8, t, d.accelerations.map(a => a.y));
+    makeChart('Accel Z (g)', 'seagreen',     0.8, t, d.accelerations.map(a => a.z));
+    makeChart('|a| (g)',     'mediumpurple', 0.8, t, d.accelerations.map(a => a.mag));
+
     if (d.rms_times_ms && d.rms_times_ms.length > 0) {{
-      panels.push({{
-        title: 'RMS ≈0.5 s', ylabel: 'g',
-        x: d.rms_times_ms.map(ms2date), y: d.rms_values,
-        color: 'darkcyan', width: 1.5,
-      }});
+      makeChart('RMS ≈0.5 s (g)', 'darkcyan', 1.5,
+        ms2s(d.rms_times_ms), d.rms_values);
     }}
   }}
 
-  if (panels.length === 0) {{
+  if (charts.length === 0) {{
     container.innerHTML = '<p style="color:#888">No plottable data in this file.</p>';
     return;
   }}
 
-  const N = panels.length;
-  const PANEL_H = 220;
-  const GAP = 0.025;
-  const usable = 1 - GAP * (N - 1);
-  const rowH = usable / N;
-
-  const traces = [];
-  const layout = {{
-    height: N * PANEL_H,
-    hovermode: 'x unified',
-    showlegend: false,
-    margin: {{ l: 60, r: 20, t: 20, b: 40 }},
-    paper_bgcolor: '#0f0f0f',
-    plot_bgcolor: '#1a1a1a',
-    font: {{ color: '#e0e0e0', size: 11 }},
-  }};
-
-  panels.forEach((p, i) => {{
-    const ax = i === 0 ? '' : `${{i + 1}}`;
-    const yTop = 1 - i * (rowH + GAP);
-    const yBot = yTop - rowH;
-
-    layout[`xaxis${{ax}}`] = {{
-      domain: [0, 1],
-      anchor: `y${{ax}}`,
-      gridcolor: '#2a2a2a',
-      zerolinecolor: '#444',
-      tickfont: {{ size: 10 }},
-      ...(i > 0 ? {{ matches: 'x', showticklabels: i === N - 1 }} : {{}}),
-    }};
-    layout[`yaxis${{ax}}`] = {{
-      domain: [yBot, yTop],
-      anchor: `x${{ax}}`,
-      title: {{ text: p.ylabel, font: {{ size: 10 }} }},
-      gridcolor: '#2a2a2a',
-      zerolinecolor: '#444',
-      tickfont: {{ size: 10 }},
-    }};
-
-    // Panel title as annotation
-    layout.annotations = layout.annotations || [];
-    layout.annotations.push({{
-      text: p.title,
-      xref: 'paper', yref: 'paper',
-      x: 0.01, y: yTop - 0.005,
-      xanchor: 'left', yanchor: 'top',
-      showarrow: false,
-      font: {{ size: 10, color: '#888' }},
-    }});
-
-    traces.push({{
-      x: p.x, y: p.y,
-      type: 'scatter',
-      mode: p.markers ? 'lines+markers' : 'lines',
-      marker: {{ size: 4, color: p.color }},
-      line: {{ color: p.color, width: p.width }},
-      xaxis: `x${{ax}}`,
-      yaxis: `y${{ax}}`,
-      hovertemplate: `%{{x|%H:%M:%S.%L}}<br>%{{y:.3f}} ${{p.ylabel}}<extra>${{p.title}}</extra>`,
-    }});
-  }});
-
-  // Reference-time vertical line (shape, initially hidden)
-  layout.shapes = [{{
-    type: 'line', xref: 'x', yref: 'paper',
-    x0: panels[0].x[0], x1: panels[0].x[0],
-    y0: 0, y1: 1,
-    line: {{ color: 'tomato', dash: 'dash', width: 1.5 }},
-    visible: false,
-  }}];
-
-  const config = {{
-    responsive: true,
-    displayModeBar: true,
-    modeBarButtonsToRemove: ['lasso2d', 'select2d'],
-  }};
-
-  Plotly.newPlot(container, traces, layout, config);
-
-  // Click → set reference time marker
-  container.on('plotly_click', evt => {{
-    if (!evt.points || !evt.points.length) return;
-    const pt = evt.points[0];
-    const refDate = new Date(pt.x);
-    const refBar = document.getElementById('ref-bar');
-
-    Plotly.relayout(container, {{
-      'shapes[0].x0': pt.x,
-      'shapes[0].x1': pt.x,
-      'shapes[0].visible': true,
-    }});
-
-    refBar.textContent = `Reference: ${{refDate.toISOString().replace('T',' ').slice(0,23)}}  (click another point to measure Δt)`;
-    container._refTime = refDate.getTime();
+  // Resize all charts together
+  window.addEventListener('resize', () => {{
+    const w = container.clientWidth || (window.innerWidth - 40);
+    charts.forEach(c => c.setSize({{ width: w, height: 200 }}));
   }});
 }})();
 </script>
@@ -470,6 +458,7 @@ button{padding:6px 14px;background:#1f6feb;color:#fff;border:none;border-radius:
 button:hover{background:#388bfd}
 </style>"#;
 
-// Plotly.js v2.35.2 — minified, bundled so the server has no external deps.
-// Source: https://plotly.com/javascript/  (MIT licence)
-const PLOTLY_JS: &str = include_str!("../assets/plotly.min.js.html");
+// uPlot v1.6.31 — minified JS and CSS bundled so the server needs no external deps.
+// Source: https://github.com/leeoniya/uPlot  (MIT licence)
+const UPLOT_CSS: &str = include_str!("../assets/uplot.min.css");
+const UPLOT_JS:  &str = include_str!("../assets/uplot.iife.min.js.html");

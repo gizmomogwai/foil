@@ -264,14 +264,19 @@ fn render_vis_page(name: &str) -> String {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{name}</title>
 {COMMON_STYLE}
+<style>{UPLOT_CSS}</style>
 <style>
-.panel {{ margin-bottom: 10px; }}
-.panel-title {{ font-size: 0.78em; color: #888; margin: 0 0 2px 6px; }}
+/* Dark-theme overrides for uPlot */
 .uplot {{ width: 100% !important; }}
+.u-over  {{ background: #1a1a1a !important; }}
+.u-under {{ background: #1a1a1a !important; }}
+.u-legend {{ background: transparent; color: #c9d1d9; font-size: 0.78em; }}
+.u-legend .u-marker {{ width: 10px; height: 2px; }}
+.panel {{ margin-bottom: 8px; }}
+.panel-title {{ font-size: 0.78em; color: #888; margin: 0 0 2px 6px; }}
 .loading {{ color: #888; padding: 2em; text-align: center; }}
 #ref-bar {{ font-size: 0.8em; color: #aaa; padding: 2px 0 8px; min-height: 1.2em; }}
 </style>
-{UPLOT_CSS}
 </head>
 <body>
 <h1 style="font-size:1em;word-break:break-all">{name}</h1>
@@ -341,9 +346,16 @@ fn render_vis_page(name: &str) -> String {
         {{
           values: (_u, ticks) => ticks.map(fmtHMS),
           size: 70,
-          ticks: {{ show: true }},
+          stroke: '#888',
+          ticks:  {{ stroke: '#444', size: 4 }},
+          grid:   {{ stroke: '#2a2a2a', width: 1 }},
         }},
-        {{ size: 65 }},
+        {{
+          size:   65,
+          stroke: '#888',
+          ticks:  {{ stroke: '#444', size: 4 }},
+          grid:   {{ stroke: '#2a2a2a', width: 1 }},
+        }},
       ],
       series: [
         {{

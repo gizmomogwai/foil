@@ -61,7 +61,13 @@ async fn main() {
         .await
         .expect("failed to create uploads directory");
 
-    let state = Arc::new(AppState { uploads_dir: args.uploads_dir });
+    // Resolve to an absolute path so the directory is always found regardless
+    // of the working directory the process was started from.
+    let uploads_dir = args.uploads_dir.canonicalize()
+        .expect("failed to resolve uploads directory");
+    info!("Uploads directory: {}", uploads_dir.display());
+
+    let state = Arc::new(AppState { uploads_dir });
 
     let app = Router::new()
         .route("/", get(index_handler))

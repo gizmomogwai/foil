@@ -1,0 +1,21 @@
+* Foil
+
+A standalone watchOS app that records a GPS + heart-rate + accelerometer session and
+exports the result as a gzip-compressed GPX file.
+
+** Source files
+
+| File                  | Purpose                                                  |
+|-----------------------+----------------------------------------------------------|
+| ~FoilApp.swift~       | App entry point                                          |
+| ~ContentView.swift~   | Watch face UI (distance, heart rate, start/stop button)  |
+| ~RecordingModels.swift~ | Shared value types and the ~RecordingState~ lifecycle enum |
+| ~WorkoutRecorder.swift~ | Session coordinator: HealthKit, GPS, accelerometer       |
+| ~GPXExporter.swift~   | Writes ~RecordingData~ to ~Foil-yyyyMMdd-HHmmss.gpx.gz~   |
+
+Each file carries a header comment with full detail on its responsibilities.
+
+** Docs
+
+- ~docs/architecture.md~ – runtime flow, GPX schema, background modes
+- ~docs/data.md~ – all available sensors, update rates, and behaviour under screen-off / water lock

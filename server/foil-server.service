@@ -1,0 +1,20 @@
+[Unit]
+Description=Foil GPX recording server
+After=network.target
+
+[Service]
+Type=simple
+User=foil
+Group=foil
+WorkingDirectory=/opt/foil
+ExecStart=/opt/foil/foil-server --uploads-dir /opt/foil/uploads --port 8080
+Restart=on-failure
+RestartSec=5
+# Harden the service
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/foil/uploads
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

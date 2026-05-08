@@ -29,6 +29,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     @Published private(set) var distanceMeters: CLLocationDistance = 0
     @Published private(set) var latestHeartRate: Double?
     @Published private(set) var lastExportURL: URL?
+    @Published private(set) var exportProgress: Double = 0.0
     @Published var errorMessage: String?
     @Published private(set) var accelerometerWarning: String?
     @Published private(set) var uploadState: UploadState = .idle
@@ -40,10 +41,13 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     private let locationManager = CLLocationManager()
     private let sensorRecorder = CMSensorRecorder()
     private let sampleQueue = DispatchQueue(label: "Foil.WorkoutRecorder.samples")
+    private let workoutSessionLifecycleQueue = DispatchQueue(label: "Foil.WorkoutRecorder.workoutSessionLifecycle")
     private let gpxExporter = GPXExporter()
 
     private var workoutSession: HKWorkoutSession?
     private var workoutBuilder: HKLiveWorkoutBuilder?
+    private var workoutSessionEndRequested = false
+    private var workoutSessionState: HKWorkoutSessionState = .notStarted
     private var recordingStartDate: Date?
     private var locationSamples: [LocationSample] = []
     private var heartRateSamples: [HeartRateSample] = []
@@ -76,6 +80,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         distanceMeters = 0
         latestHeartRate = nil
         lastExportURL = nil
+        exportProgress = 0.0
         errorMessage = nil
         accelerometerWarning = nil
         uploadState = .idle
@@ -83,7 +88,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         do {
             try requestLocationAuthorizationIfPossible()
         } catch {
-            fail(error)
+            fail(error, context: "location-authorization")
             return
         }
 
@@ -96,11 +101,11 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                     do {
                         try self.beginRecording()
                     } catch {
-                        self.fail(error)
+                        self.fail(error, context: "begin-recording")
                     }
 
                 case .failure(let error):
-                    self.fail(error)
+                    self.fail(error, context: "health-authorization")
                 }
             }
         }
@@ -119,7 +124,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         }
 
         locationManager.stopUpdatingLocation()
-        workoutSession?.end()
+        endWorkoutSession()
 
         guard let workoutBuilder else {
             exportRecording(endedAt: endDate, healthKitError: nil)
@@ -129,7 +134,14 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         workoutBuilder.endCollection(withEnd: endDate) { [weak self] _, endError in
             guard let self else { return }
 
+            if let endError {
+                self.writeErrorReport(context: "healthkit-end-collection", error: endError)
+            }
+
             workoutBuilder.finishWorkout { _, finishError in
+                if let finishError {
+                    self.writeErrorReport(context: "healthkit-finish-workout", error: finishError)
+                }
                 let healthKitError = endError ?? finishError
                 self.exportRecording(endedAt: endDate, healthKitError: healthKitError)
             }
@@ -198,6 +210,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             recordingActive = true
         }
 
+        resetWorkoutSessionLifecycle()
         workoutSession = session
         workoutBuilder = builder
         state = .recording
@@ -205,7 +218,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         session.startActivity(with: startDate)
         builder.beginCollection(withStart: startDate) { [weak self] _, error in
             if let error {
-                self?.fail(error)
+                self?.fail(error, context: "healthkit-begin-collection")
             }
         }
 
@@ -256,7 +269,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             )
 
             do {
-                let exportURL = try self.gpxExporter.export(recording)
+                let exportURL = try self.gpxExporter.export(recording) { fraction in
+                    DispatchQueue.main.async { self.exportProgress = fraction }
+                }
 
                 DispatchQueue.main.async {
                     self.workoutSession = nil
@@ -277,7 +292,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self.fail(error)
+                    self.fail(error, context: "gpx-export")
                 }
             }
         }
@@ -353,6 +368,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {
+                    self.writeErrorReport(context: "upload-network", error: error)
                     self.uploadState = .failed(error.localizedDescription)
                     return
                 }
@@ -360,6 +376,12 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                 if (200...399).contains(statusCode) {
                     self.uploadState = .done
                 } else {
+                    let serverError = NSError(
+                        domain: "FoilUpload",
+                        code: statusCode,
+                        userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(statusCode)"]
+                    )
+                    self.writeErrorReport(context: "upload-server-response", error: serverError)
                     self.uploadState = .failed("Server returned \(statusCode)")
                 }
             }
@@ -367,15 +389,111 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         task.resume()
     }
 
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error, context: String = "unknown") {
+        writeErrorReport(context: context, error: error)
         DispatchQueue.main.async {
             self.locationManager.stopUpdatingLocation()
-            self.workoutSession?.end()
+            self.endWorkoutSession()
             self.sampleQueue.async {
                 self.recordingActive = false
             }
             self.state = .failed
             self.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func resetWorkoutSessionLifecycle() {
+        workoutSessionLifecycleQueue.sync {
+            workoutSessionEndRequested = false
+            workoutSessionState = .notStarted
+        }
+    }
+
+    private func updateWorkoutSessionState(_ state: HKWorkoutSessionState) {
+        workoutSessionLifecycleQueue.sync {
+            workoutSessionState = state
+            if state == .ended {
+                workoutSessionEndRequested = true
+            }
+        }
+    }
+
+    private func shouldIgnoreWorkoutSessionFailure(_ error: Error) -> Bool {
+        if isRedundantWorkoutSessionEndError(error) {
+            workoutSessionLifecycleQueue.sync {
+                workoutSessionState = .ended
+                workoutSessionEndRequested = true
+            }
+            return true
+        }
+
+        return workoutSessionLifecycleQueue.sync {
+            workoutSessionState == .ended || workoutSessionEndRequested
+        }
+    }
+
+    private func isRedundantWorkoutSessionEndError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        guard nsError.domain == "com.apple.healthkit" else { return false }
+        guard let selector = nsError.userInfo["HKErrorSelector"] as? String,
+              selector == "stateMachine:didIgnoreEvent:state:" else { return false }
+
+        let description = nsError.localizedDescription
+        return description.contains("'end'") && description.contains("'Ended'")
+    }
+
+    /// Ends the HKWorkoutSession exactly once. Subsequent calls are no-ops.
+    /// Must be called on the main thread.
+    private func endWorkoutSession() {
+        guard let workoutSession else { return }
+
+        let shouldEnd = workoutSessionLifecycleQueue.sync { () -> Bool in
+            if workoutSessionEndRequested || workoutSessionState == .ended || workoutSession.state == .ended {
+                if workoutSession.state == .ended {
+                    workoutSessionState = .ended
+                }
+                workoutSessionEndRequested = true
+                return false
+            }
+
+            workoutSessionEndRequested = true
+            return true
+        }
+
+        guard shouldEnd else { return }
+        workoutSession.end()
+    }
+
+    private func writeErrorReport(context: String, error: Error) {
+        let callStack = Thread.callStackSymbols.joined(separator: "\n")
+        let nsError = error as NSError
+        let report = """
+            === Foil Error Report ===
+            Date:    \(Date().isoFileTimestamp)
+            Context: \(context)
+
+            --- Error ---
+            Type:        \(type(of: error))
+            Domain:      \(nsError.domain)
+            Code:        \(nsError.code)
+            Description: \(error.localizedDescription)
+            Debug:       \(String(reflecting: error))
+
+            --- Call Stack ---
+            \(callStack)
+            """
+        do {
+            let documentsDirectory = try FileManager.default.url(
+                for: .documentDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let fileName = "Foil-error-\(Date().isoFileTimestamp).txt"
+            let fileURL = documentsDirectory.appendingPathComponent(fileName)
+            try report.write(to: fileURL, atomically: true, encoding: .utf8)
+        } catch {
+            // Best-effort; nothing more we can do if writing fails.
         }
     }
 }
@@ -388,7 +506,7 @@ extension WorkoutRecorder: CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        fail(error)
+        fail(error, context: "location-update")
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -398,12 +516,12 @@ extension WorkoutRecorder: CLLocationManagerDelegate {
 
         case .denied, .restricted:
             if state == .recording || state == .requestingAuthorization {
-                fail(RecorderError.locationAuthorizationDenied)
+                fail(RecorderError.locationAuthorizationDenied, context: "location-authorization")
             }
 
         @unknown default:
             if state == .recording || state == .requestingAuthorization {
-                fail(RecorderError.locationAuthorizationDenied)
+                fail(RecorderError.locationAuthorizationDenied, context: "location-authorization")
             }
         }
     }
@@ -428,10 +546,16 @@ extension WorkoutRecorder: HKLiveWorkoutBuilderDelegate {
 
 extension WorkoutRecorder: HKWorkoutSessionDelegate {
     func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState, from fromState: HKWorkoutSessionState, date: Date) {
+        updateWorkoutSessionState(toState)
     }
 
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
-        fail(error)
+        guard !shouldIgnoreWorkoutSessionFailure(error) else { return }
+
+        DispatchQueue.main.async {
+            guard self.state == .recording || self.state == .requestingAuthorization else { return }
+            self.fail(error, context: "healthkit-workout-session")
+        }
     }
 }
 

@@ -66,3 +66,13 @@ struct RecordingData {
     let heartRates: [HeartRateSample]
     let accelerations: [AccelerationSample]
 }
+
+extension Date {
+    var isoFileTimestamp: String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return formatter.string(from: self)
+    }
+}

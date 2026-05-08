@@ -16,56 +16,72 @@
 //     sample counts for quick inspection without parsing the full track.
 //
 // Compression uses zlib deflate (gzip format) via the system zlib, chunked at 16 KB.
+// GPX lines are fed directly into the compressor, which writes compressed output
+// straight to a temporary file on disk — no in-memory buffer is ever accumulated.
+// On success the temporary file is renamed to the final path (atomic-like behaviour).
 import CoreLocation
 import Foundation
 import zlib
 
 struct GPXExporter {
-    private static let gzipChunkSize = 16 * 1024
     private static let namespace = "urn:foil:gpx:1"
 
-    func export(_ recording: RecordingData) throws -> URL {
+    func export(_ recording: RecordingData, progress: ((Double) -> Void)? = nil) throws -> URL {
         let documentsDirectory = try FileManager.default.url(
             for: .documentDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         )
-        let fileName = "Foil-\(fileTimestamp(recording.startDate)).gpx.gz"
+        let fileName = "\(recording.startDate.isoFileTimestamp).gpx.gz"
         let exportURL = documentsDirectory.appendingPathComponent(fileName)
+        let tempURL = exportURL.appendingPathExtension("tmp")
 
-        let gpxData = Data(buildGPX(for: recording).utf8)
-        try gzip(gpxData).write(to: exportURL, options: .atomic)
+        let writer = try GzipWriter(writingTo: tempURL)
+        do {
+            try writeGPX(for: recording, to: writer, progress: progress)
+            try writer.finalize()
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw error
+        }
+
+        let fm = FileManager.default
+        if fm.fileExists(atPath: exportURL.path) {
+            try fm.removeItem(at: exportURL)
+        }
+        try fm.moveItem(at: tempURL, to: exportURL)
         return exportURL
     }
 
-    private func buildGPX(for recording: RecordingData) -> String {
+    private func writeGPX(for recording: RecordingData, to writer: GzipWriter, progress: ((Double) -> Void)? = nil) throws {
         let locations = recording.locations.sorted { $0.timestamp < $1.timestamp }
         let heartRates = recording.heartRates.sorted { $0.timestamp < $1.timestamp }
         let accelerations = recording.accelerations.sorted { $0.timestamp < $1.timestamp }
 
-        var gpx: [String] = []
-        gpx.append(#"<?xml version="1.0" encoding="UTF-8"?>"#)
-        gpx.append(#"<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:foil="\#(Self.namespace)" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"#)
-        gpx.append("  <metadata>")
-        gpx.append("    <name>Foil Run</name>")
-        gpx.append("    <time>\(iso8601(recording.startDate))</time>")
-        gpx.append("    <extensions>")
-        gpx.append(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2))" start="\#(iso8601(recording.startDate))" end="\#(iso8601(recording.endDate))" locations="\#(locations.count)" heartRates="\#(heartRates.count)" accelerations="\#(accelerations.count)"/>"#)
+        try writer.write(#"<?xml version="1.0" encoding="UTF-8"?>"# + "\n")
+        try writer.write(#"<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:foil="\#(Self.namespace)" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"# + "\n")
+        try writer.write("  <metadata>\n")
+        try writer.write("    <name>Foil Run</name>\n")
+        try writer.write("    <time>\(iso8601(recording.startDate))</time>\n")
+        try writer.write("    <extensions>\n")
+        try writer.write(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2))" start="\#(iso8601(recording.startDate))" end="\#(iso8601(recording.endDate))" locations="\#(locations.count)" heartRates="\#(heartRates.count)" accelerations="\#(accelerations.count)"/>"# + "\n")
         if locations.isEmpty {
-            appendSampleBlock(to: &gpx, heartRates: heartRates, accelerations: accelerations, indent: "      ")
+            try writeSampleBlock(to: writer, heartRates: heartRates, accelerations: accelerations, indent: "      ")
+            progress?(1.0)
         }
-        gpx.append("    </extensions>")
-        gpx.append("  </metadata>")
-        gpx.append("  <trk>")
-        gpx.append("    <name>Foil Run</name>")
-        gpx.append("    <type>running</type>")
-        gpx.append("    <trkseg>")
+        try writer.write("    </extensions>\n")
+        try writer.write("  </metadata>\n")
+        try writer.write("  <trk>\n")
+        try writer.write("    <name>Foil Run</name>\n")
+        try writer.write("    <type>running</type>\n")
+        try writer.write("    <trkseg>\n")
 
         var heartRateIndex = 0
         var accelerationIndex = 0
         var latestHeartRate: HeartRateSample?
         var previousTimestamp = recording.startDate
+        let totalLocations = locations.count
 
         for (index, location) in locations.enumerated() {
             let intervalStart = previousTimestamp
@@ -90,41 +106,40 @@ struct GPXExporter {
                 accelerationIndex += 1
             }
 
-            gpx.append(#"      <trkpt lat="\#(format(location.latitude, precision: 8))" lon="\#(format(location.longitude, precision: 8))">"#)
+            try writer.write(#"      <trkpt lat="\#(format(location.latitude, precision: 8))" lon="\#(format(location.longitude, precision: 8))">"# + "\n")
             if location.verticalAccuracy >= 0 {
-                gpx.append("        <ele>\(format(location.altitude, precision: 2))</ele>")
+                try writer.write("        <ele>\(format(location.altitude, precision: 2))</ele>\n")
             }
-            gpx.append("        <time>\(iso8601(location.timestamp))</time>")
-            gpx.append("        <extensions>")
+            try writer.write("        <time>\(iso8601(location.timestamp))</time>\n")
+            try writer.write("        <extensions>\n")
 
             if let latestHeartRate {
-                gpx.append("          <gpxtpx:TrackPointExtension>")
-                gpx.append("            <gpxtpx:hr>\(Int(latestHeartRate.beatsPerMinute.rounded()))</gpxtpx:hr>")
-                gpx.append("          </gpxtpx:TrackPointExtension>")
+                try writer.write("          <gpxtpx:TrackPointExtension>\n")
+                try writer.write("            <gpxtpx:hr>\(Int(latestHeartRate.beatsPerMinute.rounded()))</gpxtpx:hr>\n")
+                try writer.write("          </gpxtpx:TrackPointExtension>\n")
             }
 
-            gpx.append(#"          <foil:samples speedMetersPerSecond="\#(format(max(location.speed, 0), precision: 3))" horizontalAccuracyMeters="\#(format(location.horizontalAccuracy, precision: 2))">"#)
+            try writer.write(#"          <foil:samples speedMetersPerSecond="\#(format(max(location.speed, 0), precision: 3))" horizontalAccuracyMeters="\#(format(location.horizontalAccuracy, precision: 2))">"# + "\n")
 
             for heartRate in intervalHeartRates {
-                gpx.append(#"            <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"#)
+                try writer.write(#"            <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"# + "\n")
             }
 
             for acceleration in intervalAccelerations {
-                gpx.append(#"            <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"#)
+                try writer.write(#"            <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")
             }
 
-            gpx.append("          </foil:samples>")
-            gpx.append("        </extensions>")
-            gpx.append("      </trkpt>")
+            try writer.write("          </foil:samples>\n")
+            try writer.write("        </extensions>\n")
+            try writer.write("      </trkpt>\n")
 
             previousTimestamp = intervalEnd
+            progress?(Double(index + 1) / Double(totalLocations))
         }
 
-        gpx.append("    </trkseg>")
-        gpx.append("  </trk>")
-        gpx.append("</gpx>")
-
-        return gpx.joined(separator: "\n") + "\n"
+        try writer.write("    </trkseg>\n")
+        try writer.write("  </trk>\n")
+        try writer.write("</gpx>\n")
     }
 
     private func iso8601(_ date: Date) -> String {
@@ -133,101 +148,134 @@ struct GPXExporter {
         return formatter.string(from: date)
     }
 
-    private func appendSampleBlock(
-        to gpx: inout [String],
+    private func writeSampleBlock(
+        to writer: GzipWriter,
         heartRates: [HeartRateSample],
         accelerations: [AccelerationSample],
         indent: String
-    ) {
-        gpx.append("\(indent)<foil:samples>")
+    ) throws {
+        try writer.write("\(indent)<foil:samples>\n")
 
         for heartRate in heartRates {
-            gpx.append(#"\#(indent)  <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"#)
+            try writer.write(#"\#(indent)  <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"# + "\n")
         }
 
         for acceleration in accelerations {
-            gpx.append(#"\#(indent)  <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"#)
+            try writer.write(#"\#(indent)  <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")
         }
 
-        gpx.append("\(indent)</foil:samples>")
-    }
-
-    private func fileTimestamp(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return formatter.string(from: date)
+        try writer.write("\(indent)</foil:samples>\n")
     }
 
     private func format(_ value: Double, precision: Int) -> String {
         String(format: "%.\(precision)f", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 
-    private func gzip(_ data: Data) throws -> Data {
-        var stream = z_stream()
-        let initializationStatus = deflateInit2_(
-            &stream,
-            Z_DEFAULT_COMPRESSION,
-            Z_DEFLATED,
-            16 + MAX_WBITS,
-            8,
-            Z_DEFAULT_STRATEGY,
-            ZLIB_VERSION,
-            Int32(MemoryLayout<z_stream>.size)
-        )
-        guard initializationStatus == Z_OK else {
-            throw ExportError.gzipInitializationFailed(initializationStatus)
-        }
-        defer { deflateEnd(&stream) }
-
-        return try data.withUnsafeBytes { inputBuffer in
-            stream.next_in = UnsafeMutablePointer<Bytef>(
-                mutating: inputBuffer.bindMemory(to: Bytef.self).baseAddress
-            )
-            stream.avail_in = uInt(inputBuffer.count)
-
-            var gzipped = Data()
-            var outputBuffer = [UInt8](repeating: 0, count: Self.gzipChunkSize)
-            var compressionStatus: Int32
-
-            repeat {
-                compressionStatus = outputBuffer.withUnsafeMutableBytes { outputBytes in
-                    guard let outputBaseAddress = outputBytes.bindMemory(to: Bytef.self).baseAddress else {
-                        return Z_MEM_ERROR
-                    }
-
-                    stream.next_out = outputBaseAddress
-                    stream.avail_out = uInt(Self.gzipChunkSize)
-                    return deflate(&stream, Z_FINISH)
-                }
-
-                let byteCount = Self.gzipChunkSize - Int(stream.avail_out)
-                if byteCount > 0 {
-                    gzipped.append(outputBuffer, count: byteCount)
-                }
-
-                guard compressionStatus == Z_OK || compressionStatus == Z_STREAM_END else {
-                    throw ExportError.gzipCompressionFailed(compressionStatus)
-                }
-            } while compressionStatus != Z_STREAM_END
-
-            return gzipped
-        }
-    }
-
     private enum ExportError: LocalizedError {
+        case fileCreationFailed
         case gzipInitializationFailed(Int32)
         case gzipCompressionFailed(Int32)
 
         var errorDescription: String? {
             switch self {
+            case .fileCreationFailed:
+                return "Could not create the GPX output file."
             case .gzipInitializationFailed(let status):
                 return "Could not initialize GPX gzip compression (zlib status \(status))."
             case .gzipCompressionFailed(let status):
                 return "Could not compress GPX data (zlib status \(status))."
             }
+        }
+    }
+
+    // Streams UTF-8 bytes through a zlib gzip compressor, writing compressed output
+    // directly to a file. Using a class keeps the z_stream at a stable heap address
+    // as required by zlib.
+    private final class GzipWriter {
+        private var stream: z_stream
+        private let fileHandle: FileHandle
+        private static let chunkSize = 16 * 1024
+        private var outputBuffer = [UInt8](repeating: 0, count: chunkSize)
+        private var finalised = false
+
+        init(writingTo url: URL) throws {
+            guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+                throw ExportError.fileCreationFailed
+            }
+            let handle = try FileHandle(forWritingTo: url)
+
+            self.stream = z_stream()
+            self.fileHandle = handle
+
+            let status = deflateInit2_(
+                &stream,
+                Z_DEFAULT_COMPRESSION,
+                Z_DEFLATED,
+                16 + MAX_WBITS,
+                8,
+                Z_DEFAULT_STRATEGY,
+                ZLIB_VERSION,
+                Int32(MemoryLayout<z_stream>.size)
+            )
+            guard status == Z_OK else {
+                handle.closeFile()
+                throw ExportError.gzipInitializationFailed(status)
+            }
+        }
+
+        deinit {
+            if !finalised { deflateEnd(&stream) }
+        }
+
+        // Compress one UTF-8 string fragment and write the compressed bytes directly to the file.
+        func write(_ string: String) throws {
+            let bytes = Array(string.utf8)
+            guard !bytes.isEmpty else { return }
+            try bytes.withUnsafeBytes { inputBytes in
+                stream.next_in = UnsafeMutablePointer(
+                    mutating: inputBytes.bindMemory(to: Bytef.self).baseAddress
+                )
+                stream.avail_in = uInt(bytes.count)
+                var status: Int32
+                repeat {
+                    status = outputBuffer.withUnsafeMutableBytes { outputBytes -> Int32 in
+                        guard let base = outputBytes.bindMemory(to: Bytef.self).baseAddress else {
+                            return Z_MEM_ERROR
+                        }
+                        stream.next_out = base
+                        stream.avail_out = uInt(Self.chunkSize)
+                        return deflate(&stream, Z_NO_FLUSH)
+                    }
+                    let produced = Self.chunkSize - Int(stream.avail_out)
+                    if produced > 0 { fileHandle.write(Data(outputBuffer[0..<produced])) }
+                    guard status == Z_OK || status == Z_BUF_ERROR else {
+                        throw ExportError.gzipCompressionFailed(status)
+                    }
+                } while stream.avail_in > 0 || stream.avail_out == 0
+            }
+        }
+
+        // Flush remaining compressed bytes to the file and close it.
+        func finalize() throws {
+            var status: Int32
+            repeat {
+                status = outputBuffer.withUnsafeMutableBytes { outputBytes -> Int32 in
+                    guard let base = outputBytes.bindMemory(to: Bytef.self).baseAddress else {
+                        return Z_MEM_ERROR
+                    }
+                    stream.next_out = base
+                    stream.avail_out = uInt(Self.chunkSize)
+                    return deflate(&stream, Z_FINISH)
+                }
+                let produced = Self.chunkSize - Int(stream.avail_out)
+                if produced > 0 { fileHandle.write(Data(outputBuffer[0..<produced])) }
+                guard status == Z_OK || status == Z_STREAM_END else {
+                    throw ExportError.gzipCompressionFailed(status)
+                }
+            } while status != Z_STREAM_END
+            deflateEnd(&stream)
+            finalised = true
+            fileHandle.closeFile()
         }
     }
 }

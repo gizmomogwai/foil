@@ -47,7 +47,7 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
 
             case .stopping:
-                ProgressView("Saving")
+                ProgressView("Saving…", value: recorder.exportProgress)
                     .font(.caption)
             }
 

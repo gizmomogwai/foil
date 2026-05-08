@@ -274,7 +274,7 @@ fn render_vis_page(name: &str) -> String {
 <style>
 /* Dark-theme overrides for uPlot */
 .uplot {{ width: 100% !important; }}
-.u-over  {{ background: #1a1a1a !important; }}
+.u-over  {{ background: transparent !important; }}
 .u-under {{ background: #1a1a1a !important; }}
 .u-legend {{ background: transparent; color: #c9d1d9; font-size: 0.78em; }}
 .u-legend .u-marker {{ width: 10px; height: 2px; }}
@@ -398,6 +398,71 @@ fn render_vis_page(name: &str) -> String {
     return u;
   }}
 
+  function makeMultiChart(title, seriesDefs, xs, ysArrays) {{
+    if (!xs || xs.length === 0) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'panel';
+    const lbl = document.createElement('div');
+    lbl.className = 'panel-title';
+    lbl.textContent = title;
+    wrap.appendChild(lbl);
+    container.appendChild(wrap);
+
+    const rangeKw = sharedRange ? {{ min: sharedRange[0], max: sharedRange[1] }} : {{}};
+
+    const u = new uPlot({{
+      width:  container.clientWidth || (window.innerWidth - 40),
+      height: 200,
+      cursor: {{ sync: {{ key: 'foil' }} }},
+      scales: {{ x: {{ time: false, ...rangeKw }} }},
+      axes: [
+        {{
+          values: (_u, ticks) => ticks.map(fmtHMS),
+          size: 70,
+          stroke: '#888',
+          ticks:  {{ stroke: '#444', size: 4 }},
+          grid:   {{ stroke: '#2a2a2a', width: 1 }},
+        }},
+        {{
+          size:   65,
+          stroke: '#888',
+          ticks:  {{ stroke: '#444', size: 4 }},
+          grid:   {{ stroke: '#2a2a2a', width: 1 }},
+        }},
+      ],
+      series: [
+        {{
+          label: 'time',
+          value: (_u, v) => v == null ? '–' : `${{fmtHMS(v)}}  Δ${{fmtDelta(v)}}`,
+        }},
+        ...seriesDefs.map(s => ({{
+          label: s.label,
+          stroke: s.color,
+          width: s.lineWidth,
+          value: (_u, v) => v == null ? '–' : v.toFixed(3),
+        }})),
+      ],
+    }}, [xs, ...ysArrays], wrap);
+
+    if (!sharedRange) {{
+      sharedRange = [xs[0], xs[xs.length - 1]];
+    }}
+
+    wrap.addEventListener('click', () => {{
+      const idx = u.cursor.idx;
+      if (idx != null && xs[idx] != null) {{
+        refTimeS = xs[idx];
+        document.getElementById('ref-bar').textContent =
+          `Reference: ${{fmtHMS(refTimeS)}}  (hover shows Δt from here)`;
+        charts.forEach(c => c.redraw());
+      }}
+    }});
+
+    charts.push(u);
+    return u;
+  }}
+
   // Convert ms → seconds (uPlot x unit)
   const ms2s = arr => arr.map(v => v / 1000);
 
@@ -425,9 +490,15 @@ fn render_vis_page(name: &str) -> String {
   // ── Acceleration ─────────────────────────────────────────────────────────
   if (d.accelerations && d.accelerations.length > 0) {{
     const t = ms2s(d.accelerations.map(a => a.time_ms));
-    makeChart('Accel X (g)', 'steelblue',    0.8, t, d.accelerations.map(a => a.x));
-    makeChart('Accel Y (g)', 'darkorange',   0.8, t, d.accelerations.map(a => a.y));
-    makeChart('Accel Z (g)', 'seagreen',     0.8, t, d.accelerations.map(a => a.z));
+    makeMultiChart('Acceleration (g)', [
+      {{ label: 'X', color: 'steelblue',  lineWidth: 0.8 }},
+      {{ label: 'Y', color: 'darkorange', lineWidth: 0.8 }},
+      {{ label: 'Z', color: 'seagreen',   lineWidth: 0.8 }},
+    ], t, [
+      d.accelerations.map(a => a.x),
+      d.accelerations.map(a => a.y),
+      d.accelerations.map(a => a.z),
+    ]);
     makeChart('|a| (g)',     'mediumpurple', 0.8, t, d.accelerations.map(a => a.mag));
 
     if (d.rms_times_ms && d.rms_times_ms.length > 0) {{

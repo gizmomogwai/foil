@@ -1,10 +1,8 @@
 // gpx.rs — parse a Foil .gpx.gz file into typed structs ready for JSON serialisation.
 //
 // The parser is a simple state-machine over the quick-xml event stream; it does not
-// build a full DOM.  Only the elements used by the Python plot_gpx.py script are
-// extracted: track points (lat/lon/ele/speed/time), heart-rate samples, and
-// accelerometer samples.  The foil:summary in <metadata> is parsed but is not
-// currently exposed to the frontend.
+// build a full DOM. It extracts track points (lat/lon/ele/speed/time), track-point
+// heart rate from gpxtpx:hr, and accelerometer samples from foil:samples.
 use flate2::read::GzDecoder;
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -63,11 +61,33 @@ pub fn parse_gpx_gz(bytes: &[u8]) -> Result<Recording, Box<dyn std::error::Error
 #[derive(PartialEq)]
 enum State {
     Root,
-    InTrkpt { lat: f64, lon: f64, ele: Option<f64> },
-    InTrkptEle { lat: f64, lon: f64 },
-    InTrkptTime { lat: f64, lon: f64, ele: Option<f64> },
+    InTrkpt {
+        lat: f64,
+        lon: f64,
+        ele: Option<f64>,
+    },
+    InTrkptEle {
+        lat: f64,
+        lon: f64,
+    },
+    InTrkptTime {
+        lat: f64,
+        lon: f64,
+        ele: Option<f64>,
+    },
     // Pending location: waiting for foil:samples attributes inside the trkpt
-    PendingLocation { lat: f64, lon: f64, ele: Option<f64>, time_ms: f64 },
+    PendingLocation {
+        lat: f64,
+        lon: f64,
+        ele: Option<f64>,
+        time_ms: f64,
+    },
+    InTrkptHeartRate {
+        lat: f64,
+        lon: f64,
+        ele: Option<f64>,
+        time_ms: f64,
+    },
 }
 
 fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send + Sync>> {
@@ -90,7 +110,11 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
                     "trkpt" => {
                         let lat = attr_f64(&e, b"lat").unwrap_or(0.0);
                         let lon = attr_f64(&e, b"lon").unwrap_or(0.0);
-                        state = State::InTrkpt { lat, lon, ele: None };
+                        state = State::InTrkpt {
+                            lat,
+                            lon,
+                            ele: None,
+                        };
                     }
                     // ── <ele> inside trkpt ───────────────────────────────
                     "ele" => {
@@ -106,7 +130,13 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
                     }
                     // ── <foil:samples speedMetersPerSecond="…" …> ────────
                     "samples" => {
-                        if let State::PendingLocation { lat, lon, ele, time_ms } = state {
+                        if let State::PendingLocation {
+                            lat,
+                            lon,
+                            ele,
+                            time_ms,
+                        } = state
+                        {
                             let speed_ms = attr_f64(&e, b"speedMetersPerSecond").unwrap_or(0.0);
                             let hacc = attr_f64(&e, b"horizontalAccuracyMeters").unwrap_or(-1.0);
                             locations.push(Location {
@@ -117,15 +147,29 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
                                 speed_kmh: speed_ms * 3.6,
                                 hacc,
                             });
-                            state = State::PendingLocation { lat, lon, ele, time_ms };
+                            state = State::PendingLocation {
+                                lat,
+                                lon,
+                                ele,
+                                time_ms,
+                            };
                         }
                     }
-                    // ── <foil:heartRate time="…" bpm="…"/> ───────────────
-                    "heartRate" => {
-                        if let (Some(t), Some(b)) =
-                            (attr_iso_ms(&e, b"time"), attr_f64(&e, b"bpm"))
+                    // ── <gpxtpx:hr>…</gpxtpx:hr> inside trkpt ─────────────
+                    "hr" => {
+                        if let State::PendingLocation {
+                            lat,
+                            lon,
+                            ele,
+                            time_ms,
+                        } = state
                         {
-                            heart_rates.push(HeartRate { time_ms: t, bpm: b });
+                            state = State::InTrkptHeartRate {
+                                lat,
+                                lon,
+                                ele,
+                                time_ms,
+                            };
                         }
                     }
                     // ── <foil:acceleration time="…" x y z /> ─────────────
@@ -137,7 +181,13 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
                             attr_f64(&e, b"z"),
                         ) {
                             let mag = (x * x + y * y + z * z).sqrt();
-                            accelerations.push(Acceleration { time_ms: t, x, y, z, mag });
+                            accelerations.push(Acceleration {
+                                time_ms: t,
+                                x,
+                                y,
+                                z,
+                                mag,
+                            });
                         }
                     }
                     _ => {}
@@ -153,8 +203,29 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
                     }
                     State::InTrkptTime { lat, lon, ele } => {
                         if let Some(ms) = parse_iso_ms(&text) {
-                            state = State::PendingLocation { lat, lon, ele, time_ms: ms };
+                            state = State::PendingLocation {
+                                lat,
+                                lon,
+                                ele,
+                                time_ms: ms,
+                            };
                         }
+                    }
+                    State::InTrkptHeartRate {
+                        lat,
+                        lon,
+                        ele,
+                        time_ms,
+                    } => {
+                        if let Ok(bpm) = text.parse::<f64>() {
+                            heart_rates.push(HeartRate { time_ms, bpm });
+                        }
+                        state = State::PendingLocation {
+                            lat,
+                            lon,
+                            ele,
+                            time_ms,
+                        };
                     }
                     _ => {}
                 }
@@ -162,8 +233,27 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
 
             Event::End(e) => {
                 let local = local_name(e.name().as_ref());
-                if local == "trkpt" {
-                    state = State::Root;
+                match local.as_str() {
+                    "trkpt" => {
+                        state = State::Root;
+                    }
+                    "hr" => {
+                        if let State::InTrkptHeartRate {
+                            lat,
+                            lon,
+                            ele,
+                            time_ms,
+                        } = state
+                        {
+                            state = State::PendingLocation {
+                                lat,
+                                lon,
+                                ele,
+                                time_ms,
+                            };
+                        }
+                    }
+                    _ => {}
                 }
             }
 
@@ -179,7 +269,13 @@ fn parse_xml(xml: &[u8]) -> Result<Recording, Box<dyn std::error::Error + Send +
 
     let (rms_times_ms, rms_values) = compute_rms(&accelerations, 0.5);
 
-    Ok(Recording { locations, heart_rates, accelerations, rms_times_ms, rms_values })
+    Ok(Recording {
+        locations,
+        heart_rates,
+        accelerations,
+        rms_times_ms,
+        rms_values,
+    })
 }
 
 // ── RMS computation ───────────────────────────────────────────────────────────
@@ -197,7 +293,11 @@ fn compute_rms(accs: &[Acceleration], window_secs: f64) -> (Vec<f64>, Vec<f64>) 
         .filter(|&d| d > 0.0)
         .collect();
     intervals.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let dt = if intervals.is_empty() { 0.01 } else { intervals[intervals.len() / 2] };
+    let dt = if intervals.is_empty() {
+        0.01
+    } else {
+        intervals[intervals.len() / 2]
+    };
     let fs = 1.0 / dt;
     let half_win = ((window_secs * fs / 2.0).round() as usize).max(1);
 
@@ -223,7 +323,11 @@ fn compute_rms(accs: &[Acceleration], window_secs: f64) -> (Vec<f64>, Vec<f64>) 
 fn local_name(name: &[u8]) -> String {
     let s = std::str::from_utf8(name).unwrap_or("");
     // Strip namespace prefix "prefix:"
-    if let Some(pos) = s.rfind(':') { s[pos + 1..].to_string() } else { s.to_string() }
+    if let Some(pos) = s.rfind(':') {
+        s[pos + 1..].to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn attr_f64(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<f64> {
@@ -267,10 +371,7 @@ fn parse_iso_ms(s: &str) -> Option<f64> {
 
     // Days since Unix epoch (1970-01-01)
     let days = days_since_epoch(year, month, day);
-    let total_ms = days * 86_400_000
-        + hour * 3_600_000
-        + min * 60_000
-        + sec * 1_000;
+    let total_ms = days * 86_400_000 + hour * 3_600_000 + min * 60_000 + sec * 1_000;
     Some(total_ms as f64 + frac)
 }
 
@@ -283,4 +384,64 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> i64 {
     let doy = (153 * m + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_xml;
+
+    #[test]
+    fn parses_track_point_heart_rate_from_gpxtpx() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:foil="urn:foil:gpx:1">
+  <trk>
+    <trkseg>
+      <trkpt lat="47.0" lon="8.0">
+        <ele>405.0</ele>
+        <time>2026-05-11T10:00:05.000Z</time>
+        <extensions>
+          <gpxtpx:TrackPointExtension>
+            <gpxtpx:hr>123</gpxtpx:hr>
+          </gpxtpx:TrackPointExtension>
+          <foil:samples speedMetersPerSecond="4.0" horizontalAccuracyMeters="5.0">
+            <foil:acceleration time="2026-05-11T10:00:05.000Z" x="0.1" y="0.2" z="0.3"/>
+          </foil:samples>
+        </extensions>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>"#;
+
+        let recording = parse_xml(xml).expect("parser should accept gpxtpx:hr");
+
+        assert_eq!(recording.locations.len(), 1);
+        assert_eq!(recording.heart_rates.len(), 1);
+        assert_eq!(recording.heart_rates[0].bpm, 123.0);
+        assert_eq!(
+            recording.heart_rates[0].time_ms,
+            recording.locations[0].time_ms
+        );
+        assert_eq!(recording.accelerations.len(), 1);
+    }
+
+    #[test]
+    fn no_gps_recordings_can_have_empty_heart_rate_output() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:foil="urn:foil:gpx:1">
+  <metadata>
+    <extensions>
+      <foil:summary distanceMeters="0.0" start="2026-05-11T10:00:00.000Z" end="2026-05-11T10:00:10.000Z" locations="0" heartRates="0" accelerations="1"/>
+      <foil:samples>
+        <foil:acceleration time="2026-05-11T10:00:05.000Z" x="1.0" y="2.0" z="2.0"/>
+      </foil:samples>
+    </extensions>
+  </metadata>
+</gpx>"#;
+
+        let recording = parse_xml(xml).expect("parser should accept metadata-only accelerations");
+
+        assert!(recording.locations.is_empty());
+        assert!(recording.heart_rates.is_empty());
+        assert_eq!(recording.accelerations.len(), 1);
+    }
 }

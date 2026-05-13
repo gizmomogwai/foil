@@ -5,7 +5,7 @@
 | Data source | Framework | Sample type | Typical update rate | GPX output |
 |---|---|---|---|---|
 | GPS / location | Core Location | `LocationSample` (lat, lon, altitude, speed, h-accuracy, v-accuracy) | ~1 Hz (OS-controlled, best navigation accuracy, no distance filter) | Standard `<trkpt>` track points with `<ele>` and `<time>` |
-| Heart rate | HealthKit (`HKLiveWorkoutBuilder`) | `HeartRateSample` (bpm) | ~1 sample per 5 s during active exercise (Apple Watch optical sensor cadence) | `<gpxtpx:hr>` on the nearest GPS track point; raw samples in `<foil:heartRate>` extensions |
+| Heart rate | HealthKit (`HKLiveWorkoutBuilder`) | `HeartRateSample` (bpm) | ~1 sample per 5 s during active exercise (Apple Watch optical sensor cadence) | `<gpxtpx:hr>` on GPX track points only; exported at GPS cadence rather than raw sample cadence |
 | Accelerometer | Core Motion (`CMMotionManager`) | `AccelerationSample` (x, y, z in g) | 100 Hz (set explicitly via `accelerometerUpdateInterval = 1/100`) | `<foil:acceleration>` extensions attached to the enclosing GPS track point interval |
 
 ## All available Core Motion sensors (Apple Watch)
@@ -33,6 +33,9 @@
 | **HKWorkoutSession state** | The session stays `.running`. No state change event is fired under normal screen-off. | The session stays `.running`. Water lock is a UI feature; it does not pause or stop the workout session. |
 
 ## Notes
+
+### Heart-rate export resolution
+Foil still collects live heart-rate samples from HealthKit, but the GPX now persists heart rate only as `gpxtpx:hr` on each GPS track point. That means downstream consumers see heart rate at GPS cadence rather than at the raw HealthKit sample cadence. If a recording has no GPS track points, heart rate is not persisted.
 
 ### The background sensor divide
 The fundamental constraint on Apple Watch is: **only accelerometer (via `CMSensorRecorder`) and barometric altimeter (via `CMAltimeter`) survive screen-off during a workout session.** Gyroscope, device motion, and attitude data are only available when the display is on. There is no background API for gyroscope or attitude.

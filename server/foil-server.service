@@ -6,8 +6,8 @@ After=network.target
 Type=simple
 User=foil
 Group=foil
-WorkingDirectory=/opt/foil
-ExecStart=/opt/foil/foil-server --uploads-dir /opt/foil/uploads --port 8080
+WorkingDirectory=/opt/foil/server
+ExecStart=/opt/foil/server/.venv/bin/python /opt/foil/server/main.py --uploads-dir /opt/foil/uploads --port 8080
 Restart=on-failure
 RestartSec=5
 # Harden the service

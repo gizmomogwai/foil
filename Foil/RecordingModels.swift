@@ -69,10 +69,18 @@ struct RecordingData {
 
 extension Date {
     var isoFileTimestamp: String {
+        Self.makeIsoFileTimestampFormatter().string(from: self)
+    }
+
+    static func fromIsoFileTimestamp(_ value: String) -> Date? {
+        makeIsoFileTimestampFormatter().date(from: value)
+    }
+
+    private static func makeIsoFileTimestampFormatter() -> DateFormatter {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return formatter.string(from: self)
+        return formatter
     }
 }

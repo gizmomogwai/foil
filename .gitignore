@@ -13,3 +13,8 @@ server/uploads/
 
 # Generated HTML visualisations
 data/*.html
+
+# Python caches / virtualenvs
+**/__pycache__/
+*.py[cod]
+server/.venv/

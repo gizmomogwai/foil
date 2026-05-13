@@ -8,10 +8,11 @@ exports the result as a gzip-compressed GPX file.
 | File                  | Purpose                                                  |
 |-----------------------+----------------------------------------------------------|
 | ~FoilApp.swift~       | App entry point                                          |
-| ~ContentView.swift~   | Watch face UI (distance, heart rate, start/stop button)  |
+| ~ContentView.swift~   | Recording UI and entry point into the upload browser     |
 | ~RecordingModels.swift~ | Shared value types and the ~RecordingState~ lifecycle enum |
-| ~WorkoutRecorder.swift~ | Session coordinator: HealthKit, GPS, accelerometer       |
+| ~WorkoutRecorder.swift~ | Session coordinator: HealthKit, GPS, accelerometer, export |
 | ~GPXExporter.swift~   | Writes ~RecordingData~ to ~Foil-yyyyMMdd-HHmmss.gpx.gz~   |
+| ~UploadBrowserView.swift~ | Local file browser, upload counts, and per-file upload actions |
 
 Each file carries a header comment with full detail on its responsibilities.
 

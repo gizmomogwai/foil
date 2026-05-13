@@ -1,6 +1,6 @@
 // GPXExporter.swift
 // Serialises a RecordingData value into a gzip-compressed GPX 1.1 file and writes it
-// to the app's Documents directory as "Foil-yyyyMMdd-HHmmss.gpx.gz".
+// to the app's Documents directory.
 //
 // Standard GPX 1.1 <trkpt> elements carry latitude, longitude, elevation, and time.
 // Two extension namespaces add the richer data:
@@ -9,11 +9,11 @@
 //     compatible with Garmin and most GPX consumers.
 //
 //   foil:samples – attached to each track point (and to <metadata> when no GPS is
-//     available); contains all <foil:heartRate> and <foil:acceleration> readings that
-//     fell within that point's time interval, preserving full temporal resolution.
+//     available); contains <foil:acceleration> readings that fell within that point's
+//     time interval. Heart rate is only exported through gpxtpx:hr.
 //
 //   foil:summary  – in <metadata>; records total distance, start/end times, and
-//     sample counts for quick inspection without parsing the full track.
+//     persisted sample counts for quick inspection without parsing the full track.
 //
 // Compression uses zlib deflate (gzip format) via the system zlib, chunked at 16 KB.
 // GPX lines are fed directly into the compressor, which writes compressed output
@@ -58,6 +58,11 @@ struct GPXExporter {
         let locations = recording.locations.sorted { $0.timestamp < $1.timestamp }
         let heartRates = recording.heartRates.sorted { $0.timestamp < $1.timestamp }
         let accelerations = recording.accelerations.sorted { $0.timestamp < $1.timestamp }
+        let exportedHeartRateCount = countExportedHeartRates(
+            in: locations,
+            heartRates: heartRates,
+            endDate: recording.endDate
+        )
 
         try writer.write(#"<?xml version="1.0" encoding="UTF-8"?>"# + "\n")
         try writer.write(#"<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:foil="\#(Self.namespace)" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"# + "\n")
@@ -65,9 +70,11 @@ struct GPXExporter {
         try writer.write("    <name>Foil Run</name>\n")
         try writer.write("    <time>\(iso8601(recording.startDate))</time>\n")
         try writer.write("    <extensions>\n")
-        try writer.write(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2))" start="\#(iso8601(recording.startDate))" end="\#(iso8601(recording.endDate))" locations="\#(locations.count)" heartRates="\#(heartRates.count)" accelerations="\#(accelerations.count)"/>"# + "\n")
+        try writer.write(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2))" start="\#(iso8601(recording.startDate))" end="\#(iso8601(recording.endDate))" locations="\#(locations.count)" heartRates="\#(exportedHeartRateCount)" accelerations="\#(accelerations.count)"/>"# + "\n")
         if locations.isEmpty {
-            try writeSampleBlock(to: writer, heartRates: heartRates, accelerations: accelerations, indent: "      ")
+            if !accelerations.isEmpty {
+                try writeAccelerationSampleBlock(to: writer, accelerations: accelerations, indent: "      ")
+            }
             progress?(1.0)
         }
         try writer.write("    </extensions>\n")
@@ -87,13 +94,8 @@ struct GPXExporter {
             let intervalStart = previousTimestamp
             let intervalEnd = index == locations.indices.last ? recording.endDate : location.timestamp
 
-            var intervalHeartRates: [HeartRateSample] = []
             while heartRateIndex < heartRates.count, heartRates[heartRateIndex].timestamp <= intervalEnd {
-                let sample = heartRates[heartRateIndex]
-                if sample.timestamp >= intervalStart {
-                    intervalHeartRates.append(sample)
-                }
-                latestHeartRate = sample
+                latestHeartRate = heartRates[heartRateIndex]
                 heartRateIndex += 1
             }
 
@@ -121,10 +123,6 @@ struct GPXExporter {
 
             try writer.write(#"          <foil:samples speedMetersPerSecond="\#(format(max(location.speed, 0), precision: 3))" horizontalAccuracyMeters="\#(format(location.horizontalAccuracy, precision: 2))">"# + "\n")
 
-            for heartRate in intervalHeartRates {
-                try writer.write(#"            <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"# + "\n")
-            }
-
             for acceleration in intervalAccelerations {
                 try writer.write(#"            <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")
             }
@@ -148,17 +146,38 @@ struct GPXExporter {
         return formatter.string(from: date)
     }
 
-    private func writeSampleBlock(
-        to writer: GzipWriter,
+    private func countExportedHeartRates(
+        in locations: [LocationSample],
         heartRates: [HeartRateSample],
+        endDate: Date
+    ) -> Int {
+        guard !locations.isEmpty else { return 0 }
+
+        var heartRateIndex = 0
+        var latestHeartRate: HeartRateSample?
+        var exportedCount = 0
+
+        for (index, location) in locations.enumerated() {
+            let intervalEnd = index == locations.indices.last ? endDate : location.timestamp
+            while heartRateIndex < heartRates.count, heartRates[heartRateIndex].timestamp <= intervalEnd {
+                latestHeartRate = heartRates[heartRateIndex]
+                heartRateIndex += 1
+            }
+
+            if latestHeartRate != nil {
+                exportedCount += 1
+            }
+        }
+
+        return exportedCount
+    }
+
+    private func writeAccelerationSampleBlock(
+        to writer: GzipWriter,
         accelerations: [AccelerationSample],
         indent: String
     ) throws {
         try writer.write("\(indent)<foil:samples>\n")
-
-        for heartRate in heartRates {
-            try writer.write(#"\#(indent)  <foil:heartRate time="\#(iso8601(heartRate.timestamp))" bpm="\#(format(heartRate.beatsPerMinute, precision: 1))"/>"# + "\n")
-        }
 
         for acceleration in accelerations {
             try writer.write(#"\#(indent)  <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")

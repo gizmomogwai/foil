@@ -13,6 +13,8 @@
 		0F0000010000000000000004 /* WorkoutRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000014 /* WorkoutRecorder.swift */; };
 		0F0000010000000000000005 /* GPXExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000015 /* GPXExporter.swift */; };
 		0F0000010000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000018 /* Assets.xcassets */; };
+		0F0000010000000000000007 /* UploadBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000019 /* UploadBrowserView.swift */; };
+		0F0000010000000000000008 /* CapturedFoilError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F000001000000000000001A /* CapturedFoilError.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -25,6 +27,8 @@
 		0F0000010000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		0F0000010000000000000017 /* Foil.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Foil.entitlements; sourceTree = "<group>"; };
 		0F0000010000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		0F0000010000000000000019 /* UploadBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadBrowserView.swift; sourceTree = "<group>"; };
+		0F000001000000000000001A /* CapturedFoilError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturedFoilError.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -54,6 +58,8 @@
 				0F0000010000000000000013 /* RecordingModels.swift */,
 				0F0000010000000000000014 /* WorkoutRecorder.swift */,
 				0F0000010000000000000015 /* GPXExporter.swift */,
+				0F0000010000000000000019 /* UploadBrowserView.swift */,
+				0F000001000000000000001A /* CapturedFoilError.swift */,
 				0F0000010000000000000016 /* Info.plist */,
 				0F0000010000000000000017 /* Foil.entitlements */,
 				0F0000010000000000000018 /* Assets.xcassets */,
@@ -143,6 +149,8 @@
 				0F0000010000000000000003 /* RecordingModels.swift in Sources */,
 				0F0000010000000000000004 /* WorkoutRecorder.swift in Sources */,
 				0F0000010000000000000005 /* GPXExporter.swift in Sources */,
+				0F0000010000000000000007 /* UploadBrowserView.swift in Sources */,
+				0F0000010000000000000008 /* CapturedFoilError.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

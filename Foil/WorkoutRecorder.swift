@@ -32,10 +32,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     @Published private(set) var exportProgress: Double = 0.0
     @Published var errorMessage: String?
     @Published private(set) var accelerometerWarning: String?
-    @Published private(set) var uploadState: UploadState = .idle
-
-    // Edit this URL to point at your Foil server before building.
-    private let uploadEndpoint = URL(string: "http://foil.local:8080/upload")!
 
     private let healthStore = HKHealthStore()
     private let locationManager = CLLocationManager()
@@ -83,7 +79,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         exportProgress = 0.0
         errorMessage = nil
         accelerometerWarning = nil
-        uploadState = .idle
 
         do {
             try requestLocationAuthorizationIfPossible()
@@ -342,55 +337,21 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         }
     }
 
-    func upload() {
-        guard let fileURL = lastExportURL else { return }
-        guard case .idle = uploadState else { return }
-
-        uploadState = .uploading
-
-        var request = URLRequest(url: uploadEndpoint)
-        request.httpMethod = "POST"
-
-        let boundary = "Boundary-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-
-        var body = Data()
-        let filename = fileURL.lastPathComponent
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: application/gzip\r\n\r\n".data(using: .utf8)!)
-        if let fileData = try? Data(contentsOf: fileURL) {
-            body.append(fileData)
-        }
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-
-        let task = URLSession.shared.uploadTask(with: request, from: body) { [weak self] _, response, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if let error {
-                    self.writeErrorReport(context: "upload-network", error: error)
-                    self.uploadState = .failed(error.localizedDescription)
-                    return
-                }
-                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if (200...399).contains(statusCode) {
-                    self.uploadState = .done
-                } else {
-                    let serverError = NSError(
-                        domain: "FoilUpload",
-                        code: statusCode,
-                        userInfo: [NSLocalizedDescriptionKey: "Server returned HTTP \(statusCode)"]
-                    )
-                    self.writeErrorReport(context: "upload-server-response", error: serverError)
-                    self.uploadState = .failed("Server returned \(statusCode)")
-                }
-            }
-        }
-        task.resume()
-    }
-
-    private func fail(_ error: Error, context: String = "unknown") {
-        writeErrorReport(context: context, error: error)
+    private func fail(
+        _ error: Error,
+        context: String = "unknown",
+        file: String = #fileID,
+        function: String = #function,
+        line: Int = #line
+    ) {
+        let capturedError = CapturedFoilError.capture(
+            error,
+            context: context,
+            file: file,
+            function: function,
+            line: line
+        )
+        FoilErrorReportWriter.write(capturedError)
         DispatchQueue.main.async {
             self.locationManager.stopUpdatingLocation()
             self.endWorkoutSession()
@@ -398,7 +359,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                 self.recordingActive = false
             }
             self.state = .failed
-            self.errorMessage = error.localizedDescription
+            self.errorMessage = capturedError.localizedDescription
         }
     }
 
@@ -464,37 +425,20 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         workoutSession.end()
     }
 
-    private func writeErrorReport(context: String, error: Error) {
-        let callStack = Thread.callStackSymbols.joined(separator: "\n")
-        let nsError = error as NSError
-        let report = """
-            === Foil Error Report ===
-            Date:    \(Date().isoFileTimestamp)
-            Context: \(context)
-
-            --- Error ---
-            Type:        \(type(of: error))
-            Domain:      \(nsError.domain)
-            Code:        \(nsError.code)
-            Description: \(error.localizedDescription)
-            Debug:       \(String(reflecting: error))
-
-            --- Call Stack ---
-            \(callStack)
-            """
-        do {
-            let documentsDirectory = try FileManager.default.url(
-                for: .documentDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            let fileName = "Foil-error-\(Date().isoFileTimestamp).txt"
-            let fileURL = documentsDirectory.appendingPathComponent(fileName)
-            try report.write(to: fileURL, atomically: true, encoding: .utf8)
-        } catch {
-            // Best-effort; nothing more we can do if writing fails.
-        }
+    private func writeErrorReport(
+        context: String,
+        error: Error,
+        file: String = #fileID,
+        function: String = #function,
+        line: Int = #line
+    ) {
+        FoilErrorReportWriter.write(
+            context: context,
+            error: error,
+            file: file,
+            function: function,
+            line: line
+        )
     }
 }
 

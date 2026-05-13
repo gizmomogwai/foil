@@ -3,6 +3,7 @@
 // Endpoints:
 //   GET  /                   — file list + upload form
 //   POST /upload             — multipart .gpx.gz upload
+//   POST /upload/error-report — multipart error-report .txt upload
 //   GET  /files/{name}       — interactive visualisation
 //   GET  /download/{name}    — raw .gpx.gz download
 //   GET  /api/data/{name}    — parsed recording as JSON
@@ -14,10 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use clap::Parser;
-use std::{
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 use tokio::fs;
 use tracing::info;
 
@@ -42,6 +40,7 @@ struct Args {
 #[derive(Clone)]
 struct AppState {
     uploads_dir: PathBuf,
+    error_reports_dir: PathBuf,
 }
 
 // ── Main ──────────────────────────────────────────────────────────────────────
@@ -56,22 +55,36 @@ async fn main() {
         .init();
 
     let args = Args::parse();
+    let error_reports_dir = args.uploads_dir.join("error-reports");
 
     fs::create_dir_all(&args.uploads_dir)
         .await
         .expect("failed to create uploads directory");
+    fs::create_dir_all(&error_reports_dir)
+        .await
+        .expect("failed to create error reports directory");
 
     // Resolve to an absolute path so the directory is always found regardless
     // of the working directory the process was started from.
-    let uploads_dir = args.uploads_dir.canonicalize()
+    let uploads_dir = args
+        .uploads_dir
+        .canonicalize()
         .expect("failed to resolve uploads directory");
+    let error_reports_dir = error_reports_dir
+        .canonicalize()
+        .expect("failed to resolve error reports directory");
     info!("Uploads directory: {}", uploads_dir.display());
+    info!("Error reports directory: {}", error_reports_dir.display());
 
-    let state = Arc::new(AppState { uploads_dir });
+    let state = Arc::new(AppState {
+        uploads_dir,
+        error_reports_dir,
+    });
 
     let app = Router::new()
         .route("/", get(index_handler))
         .route("/upload", post(upload_handler))
+        .route("/upload/error-report", post(error_report_upload_handler))
         .route("/files/:name", get(vis_handler))
         .route("/download/:name", get(download_handler))
         .route("/api/data/:name", get(data_handler))
@@ -97,54 +110,63 @@ async fn index_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse 
 
 async fn upload_handler(
     State(state): State<Arc<AppState>>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> impl IntoResponse {
-    while let Ok(Some(field)) = multipart.next_field().await {
-        let name = field
-            .file_name()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "upload.gpx.gz".to_string());
+    save_upload(
+        multipart,
+        &state.uploads_dir,
+        "upload.gpx.gz",
+        "Only .gpx.gz files accepted",
+        "recording",
+        |name| name.ends_with(".gpx.gz"),
+    )
+    .await
+}
 
-        if !name.ends_with(".gpx.gz") {
-            return (StatusCode::BAD_REQUEST, "Only .gpx.gz files accepted").into_response();
-        }
+async fn error_report_upload_handler(
+    State(state): State<Arc<AppState>>,
+    multipart: Multipart,
+) -> impl IntoResponse {
+    save_upload(
+        multipart,
+        &state.error_reports_dir,
+        "1970-01-01T00:00:00-error.txt",
+        "Only timestamp-leading or legacy Foil error report .txt files accepted",
+        "error report",
+        is_error_report_file_name,
+    )
+    .await
+}
 
-        // Sanitise: keep only the filename component
-        let safe_name = PathBuf::from(&name)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("upload.gpx.gz")
-            .to_string();
+fn is_error_report_file_name(name: &str) -> bool {
+    is_timestamp_leading_error_report_file_name(name) || is_legacy_error_report_file_name(name)
+}
 
-        let dest = state.uploads_dir.join(&safe_name);
+fn is_timestamp_leading_error_report_file_name(name: &str) -> bool {
+    name.strip_suffix("-error.txt")
+        .map(is_iso_file_timestamp)
+        .unwrap_or(false)
+}
 
-        match field.bytes().await {
-            Ok(bytes) => {
-                if let Err(e) = fs::write(&dest, &bytes).await {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!("Write failed: {e}"),
-                    )
-                        .into_response();
-                }
-                info!("Uploaded {} ({} bytes)", safe_name, bytes.len());
-                return (
-                    StatusCode::SEE_OTHER,
-                    [(header::LOCATION, "/")],
-                    "",
-                )
-                    .into_response();
-            }
-            Err(e) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    format!("Failed to read upload: {e}"),
-                )
-                    .into_response();
-            }
-        }
+fn is_legacy_error_report_file_name(name: &str) -> bool {
+    name.strip_prefix("Foil-error-")
+        .and_then(|suffix| suffix.strip_suffix(".txt"))
+        .map(is_iso_file_timestamp)
+        .unwrap_or(false)
+}
+
+fn is_iso_file_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 19 {
+        return false;
     }
-    (StatusCode::BAD_REQUEST, "No file field found").into_response()
+
+    bytes.iter().enumerate().all(|(index, byte)| match index {
+        4 | 7 => *byte == b'-',
+        10 => *byte == b'T',
+        13 | 16 => *byte == b':',
+        _ => byte.is_ascii_digit(),
+    })
 }
 
 async fn vis_handler(
@@ -180,10 +202,7 @@ async fn download_handler(
     }
 }
 
-async fn data_handler(
-    State(state): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> Response {
+async fn data_handler(State(state): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
     let path = state.uploads_dir.join(&name);
     let bytes = match fs::read(&path).await {
         Ok(b) => b,
@@ -191,8 +210,71 @@ async fn data_handler(
     };
     match gpx::parse_gpx_gz(&bytes) {
         Ok(rec) => Json(rec).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Parse error: {e}")).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Parse error: {e}"),
+        )
+            .into_response(),
     }
+}
+
+async fn save_upload<F>(
+    mut multipart: Multipart,
+    destination_dir: &PathBuf,
+    fallback_name: &str,
+    invalid_message: &'static str,
+    upload_label: &'static str,
+    is_valid_name: F,
+) -> Response
+where
+    F: Fn(&str) -> bool,
+{
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let raw_name = field
+            .file_name()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| fallback_name.to_string());
+
+        // Sanitise: keep only the filename component
+        let safe_name = PathBuf::from(&raw_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(fallback_name)
+            .to_string();
+
+        if !is_valid_name(&safe_name) {
+            return (StatusCode::BAD_REQUEST, invalid_message).into_response();
+        }
+
+        let dest = destination_dir.join(&safe_name);
+
+        match field.bytes().await {
+            Ok(bytes) => {
+                if let Err(e) = fs::write(&dest, &bytes).await {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Write failed: {e}"),
+                    )
+                        .into_response();
+                }
+                info!(
+                    "Uploaded {upload_label} {} ({} bytes)",
+                    safe_name,
+                    bytes.len()
+                );
+                return (StatusCode::SEE_OTHER, [(header::LOCATION, "/")], "").into_response();
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("Failed to read upload: {e}"),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    (StatusCode::BAD_REQUEST, "No file field found").into_response()
 }
 
 // ── File listing ──────────────────────────────────────────────────────────────
@@ -256,6 +338,13 @@ fn render_index(files: &[String]) -> String {
   <input type="file" name="file" accept=".gpx.gz" required>
   <button type="submit">Upload</button>
 </form>
+
+<h2>Upload an error report</h2>
+<form method="post" action="/upload/error-report" enctype="multipart/form-data">
+  <input type="file" name="file" accept=".txt,text/plain" required>
+  <button type="submit">Upload</button>
+</form>
+<p style="color:#888">Accepted filenames: <code>2026-05-06T08:21:35-error.txt</code> (legacy <code>Foil-error-2026-05-06T08:21:35.txt</code> still accepted). Error reports are stored separately from recordings.</p>
 </body>
 </html>"#
     )
@@ -550,4 +639,4 @@ button:hover{background:#388bfd}
 // uPlot v1.6.31 — minified JS and CSS bundled so the server needs no external deps.
 // Source: https://github.com/leeoniya/uPlot  (MIT licence)
 const UPLOT_CSS: &str = include_str!("../assets/uplot.min.css");
-const UPLOT_JS:  &str = include_str!("../assets/uplot.iife.min.js.html");
+const UPLOT_JS: &str = include_str!("../assets/uplot.iife.min.js.html");

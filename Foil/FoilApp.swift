@@ -4,6 +4,10 @@ import SwiftUI
 
 @main
 struct FoilApp: App {
+    init() {
+        FoilErrorReportWriter.pruneStoredReports()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

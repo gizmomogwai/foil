@@ -8,112 +8,94 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var recorder = WorkoutRecorder()
+    @StateObject private var uploadBrowser = UploadBrowserModel()
 
     var body: some View {
-        VStack(spacing: 8) {
-            Text("Foil")
-                .font(.headline)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 8) {
+                    Text("Foil")
+                        .font(.headline)
 
-            VStack(spacing: 2) {
-                Text(recorder.distanceText)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                Text("distance")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+                    VStack(spacing: 2) {
+                        Text(recorder.distanceText)
+                            .font(.system(size: 28, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                        Text("distance")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
 
-            if let heartRateText = recorder.heartRateText {
-                Text(heartRateText)
+                    if let heartRateText = recorder.heartRateText {
+                        Text(heartRateText)
+                            .font(.caption)
+                            .monospacedDigit()
+                    }
+
+                    switch recorder.state {
+                    case .idle, .completed, .failed:
+                        Button(action: recorder.start) {
+                            Label("Start", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                    case .requestingAuthorization:
+                        ProgressView("Starting")
+                            .font(.caption)
+
+                    case .recording:
+                        Button(role: .destructive, action: recorder.stop) {
+                            Label("Stop", systemImage: "stop.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                    case .stopping:
+                        ProgressView("Saving…", value: recorder.exportProgress)
+                            .font(.caption)
+                    }
+
+                    if let lastExportURL = recorder.lastExportURL {
+                        Text("Saved \(lastExportURL.lastPathComponent)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    NavigationLink {
+                        UploadBrowserView(model: uploadBrowser)
+                    } label: {
+                        Label("Uploads", systemImage: "tray.full")
+                    }
+                    .buttonStyle(.bordered)
                     .font(.caption)
-                    .monospacedDigit()
-            }
 
-            switch recorder.state {
-            case .idle, .completed, .failed:
-                Button(action: recorder.start) {
-                    Label("Start", systemImage: "play.fill")
+                    if let accelerometerWarning = recorder.accelerometerWarning {
+                        Text(accelerometerWarning)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.center)
+                    }
+
+                    if let errorMessage = recorder.errorMessage {
+                        Text(errorMessage)
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.center)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-
-            case .requestingAuthorization:
-                ProgressView("Starting")
-                    .font(.caption)
-
-            case .recording:
-                Button(role: .destructive, action: recorder.stop) {
-                    Label("Stop", systemImage: "stop.fill")
-                }
-                .buttonStyle(.borderedProminent)
-
-            case .stopping:
-                ProgressView("Saving…", value: recorder.exportProgress)
-                    .font(.caption)
+                .padding()
             }
-
-            if let lastExportURL = recorder.lastExportURL {
-                Text("Saved \(lastExportURL.lastPathComponent)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-
-                uploadButton
+            .onAppear {
+                uploadBrowser.refresh()
             }
-
-            if let accelerometerWarning = recorder.accelerometerWarning {
-                Text(accelerometerWarning)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.center)
+            .onChange(of: recorder.lastExportURL?.path) { _ in
+                uploadBrowser.refresh()
             }
-
-            if let errorMessage = recorder.errorMessage {
-                Text(errorMessage)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding()
-    }
-
-    @ViewBuilder
-    private var uploadButton: some View {
-        switch recorder.uploadState {
-        case .idle:
-            Button(action: recorder.upload) {
-                Label("Upload", systemImage: "arrow.up.circle")
-            }
-            .buttonStyle(.bordered)
-            .font(.caption)
-
-        case .uploading:
-            ProgressView("Uploading")
-                .font(.caption)
-
-        case .done:
-            Label("Uploaded", systemImage: "checkmark.circle.fill")
-                .font(.caption2)
-                .foregroundStyle(.green)
-
-        case .failed(let message):
-            VStack(spacing: 2) {
-                Label("Upload failed", systemImage: "exclamationmark.circle")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                Text(message)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                Button(action: recorder.upload) {
-                    Text("Retry")
-                }
-                .buttonStyle(.bordered)
-                .font(.caption2)
+            .onChange(of: recorder.errorMessage) { _ in
+                uploadBrowser.refresh()
             }
         }
     }

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 import unittest
 
-from server.gpx import parse_xml_bytes
+from server.gpx import average_location_center, parse_xml_bytes
 
 
 class ParseXmlTests(unittest.TestCase):
@@ -69,6 +69,32 @@ class ParseXmlTests(unittest.TestCase):
         self.assertEqual(recording.locations, [])
         self.assertEqual(recording.heart_rates, [])
         self.assertEqual(len(recording.accelerations), 1)
+
+    def test_average_location_center_returns_arithmetic_mean(self):
+        xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Foil"
+     xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <trkseg>
+      <trkpt lat="47.0" lon="8.0">
+        <time>2026-05-11T10:00:05.000Z</time>
+      </trkpt>
+      <trkpt lat="47.2" lon="8.4">
+        <time>2026-05-11T10:00:15.000Z</time>
+      </trkpt>
+      <trkpt lat="46.8" lon="7.6">
+        <time>2026-05-11T10:00:25.000Z</time>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>"""
+
+        recording = parse_xml_bytes(xml)
+        center = average_location_center(recording.locations)
+
+        self.assertIsNotNone(center)
+        self.assertAlmostEqual(center.lat, 47.0)
+        self.assertAlmostEqual(center.lon, 8.0)
 
 
 if __name__ == "__main__":

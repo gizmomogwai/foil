@@ -6,7 +6,9 @@ import unittest
 from bokeh.models import DataTable, Div, Toggle
 from bokeh.models.layouts import Column, Row
 
+from server.geocoding import ResolvedTrackLocation
 from server.gpx import Acceleration, HeartRate, Location, Recording
+from server.gpx import TrackCenter
 from server.plotting import build_recording_layout
 
 
@@ -99,6 +101,32 @@ class BuildRecordingLayoutTests(unittest.TestCase):
             "Speed Savitzky-Golay  (window ≈ 180.0 s, order 2)",
             "Speed Gaussian  (σ ≈ 2.0 s)",
         ])
+
+    def test_layout_summary_shows_resolved_location(self):
+        start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
+        recording = Recording(
+            locations=[
+                Location(time=start, lat=47.0, lon=8.0, ele=405.0, speed_kmh=14.4, hacc=5.0),
+                Location(time=start + timedelta(seconds=60), lat=47.003, lon=8.0, ele=406.0, speed_kmh=18.0, hacc=5.0),
+            ],
+            heart_rates=[],
+            accelerations=[],
+            rms_times_ms=[],
+            rms_values=[],
+        )
+
+        layout, _ = build_recording_layout(
+            recording,
+            resolved_location=ResolvedTrackLocation(
+                label="Lake Zurich",
+                provider="overpass",
+                kind="lake",
+                center=TrackCenter(lat=47.0015, lon=8.0),
+            ),
+        )
+
+        self.assertIn("Location", layout.children[0].text)
+        self.assertIn("Lake Zurich", layout.children[0].text)
 
 
 if __name__ == "__main__":

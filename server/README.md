@@ -9,11 +9,14 @@ A small Python server that stores Foil `.gpx.gz` recordings, accepts Foil error 
 - **Browse** all uploaded recordings
 - **Browse** uploaded error reports from the main page
 - **Delete** recordings and error reports from the main page
+- **Resolve** and cache a nearby lake/locality from the average track center on recording detail pages
 - **Visualise** each recording with a tabular overview, an interactive run table that overlays selected segments, an OpenStreetMap track overlay, and per-chart toggles with optional detail plots
 - **Download** raw files
 - **Serve JSON** from `/api/data/<name>` using the Python GPX parser
 
 Generated visualisations are cached as `.html` sidecars next to the uploaded recording and are regenerated automatically when the source GPX or plotting code changes.
+
+Location lookups are cached separately as `.location.json` sidecars so public geocoding services are not hit on every page load.
 
 ## Local setup
 
@@ -88,6 +91,30 @@ The server listens on port **8080**, stores recordings under `/opt/foil/uploads`
 |------|---------|-------------|
 | `--port` | `8080` | TCP port |
 | `--uploads-dir` | `./uploads` | Directory for stored files |
+
+### Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FOIL_LOCATION_LOOKUP_ENABLED` | `1` | Set to `0`/`false` to disable internet lake lookups |
+| `FOIL_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass endpoint used to find nearby named lakes/water bodies |
+| `FOIL_NOMINATIM_URL` | `https://nominatim.openstreetmap.org/reverse` | Nominatim reverse-geocoding fallback endpoint |
+| `FOIL_GEOCODING_USER_AGENT` | `FoilServer/1.0 (+https://github.com/gizmomogwai/foil)` | Identifying User-Agent sent to public geocoding services |
+
+### Free geocoding choices
+
+The default implementation uses **public OSM endpoints with caching**:
+
+1. **Overpass** first, to find a nearby named lake/water feature around the averaged track center.
+2. **Nominatim** second, as a fallback locality label when no suitable lake name is found.
+
+Other no-per-request-cost options:
+
+- Point `FOIL_OVERPASS_URL` / `FOIL_NOMINATIM_URL` at your own self-hosted services
+- Use a self-hosted OSM stack such as Photon or Pelias behind a compatible reverse-geocoding layer
+- Use GeoNames as a separate free provider if you prefer its API/account model
+
+When using the public OSM services, keep request volume low, keep caching enabled, and send an identifying User-Agent.
 
 ```bash
 /opt/foil/server/.venv/bin/python /opt/foil/server/main.py --port 9090 --uploads-dir /data/foil

@@ -6,8 +6,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 
+from server.geocoding import ResolvedTrackLocation
+from server.gpx import TrackCenter
 from server.main import AppState, FoilApp
 
 SAMPLE_GPX_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +36,13 @@ SAMPLE_GPX_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
     </trkseg>
   </trk>
 </gpx>"""
+
+SAMPLE_TRACK_LOCATION = ResolvedTrackLocation(
+    label="Lake Zurich",
+    provider="overpass",
+    kind="lake",
+    center=TrackCenter(lat=47.0, lon=8.0),
+)
 
 
 def call_app(app: FoilApp, *, method: str, path: str, body: bytes = b"", content_type: str = ""):
@@ -134,7 +144,8 @@ class FoilAppTests(unittest.TestCase):
         path = self.uploads_dir / "2026-05-11T10:00:05.gpx.gz"
         path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
 
-        status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
+        with patch("server.plotting.geocoding.resolve_recording_location", return_value=SAMPLE_TRACK_LOCATION):
+            status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
 
         self.assertEqual(status, "200 OK")
         html = body.decode("utf-8")
@@ -151,6 +162,8 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("Details (", html)
         self.assertIn("map marker", html)
         self.assertIn("tile.openstreetmap.org", html)
+        self.assertIn("Location", html)
+        self.assertIn("Lake Zurich", html)
         self.assertTrue((self.uploads_dir / "2026-05-11T10:00:05.html").exists())
 
     def test_files_endpoint_refreshes_cached_html_without_map_marker(self):
@@ -159,7 +172,8 @@ class FoilAppTests(unittest.TestCase):
         html_path = self.uploads_dir / "2026-05-11T10:00:05.html"
         html_path.write_text("<html><body>old cached page</body></html>", encoding="utf-8")
 
-        status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
+        with patch("server.plotting.geocoding.resolve_recording_location", return_value=SAMPLE_TRACK_LOCATION):
+            status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
 
         self.assertEqual(status, "200 OK")
         html = body.decode("utf-8")
@@ -175,6 +189,8 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("Details (", html)
         self.assertIn("map marker", html)
         self.assertIn("tile.openstreetmap.org", html)
+        self.assertIn("Location", html)
+        self.assertIn("Lake Zurich", html)
 
     def test_upload_accepts_gpx_gz(self):
         body, content_type = make_multipart("2026-05-11T10:00:05.gpx.gz", b"payload", "application/gzip")

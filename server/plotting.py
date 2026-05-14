@@ -33,8 +33,10 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.signal import savgol_filter
 
 try:
+    from . import geocoding
     from .gpx import Location, Recording, load_recording
 except ImportError:  # pragma: no cover - allows `python server/main.py`
+    import geocoding
     from gpx import Location, Recording, load_recording
 
 PUMP_MIN_HEIGHT_G = 1.2
@@ -217,7 +219,7 @@ body[data-theme="zenburn"].foil-recording-page{{font-family:system-ui,sans-serif
 div[data-root-id]{{display:block !important}}
 </style>"""
 
-RECORDING_HTML_VERSION = "zenburn-track-map-v10"
+RECORDING_HTML_VERSION = "zenburn-track-map-v11"
 RECORDING_HTML_VERSION_MARKER = (
     f'<meta name="foil-recording-html-version" content="{RECORDING_HTML_VERSION}">'
 )
@@ -307,14 +309,26 @@ def write_recording_html(
 ) -> tuple[Path, PlotSummary]:
     source_path = Path(source_path)
     recording = load_recording(source_path)
+    resolved_location = geocoding.resolve_recording_location(source_path, recording)
     output_path = output_path or default_html_output_path(source_path)
-    summary = save_recording_html(recording, output_path=output_path, title=title or source_path.name)
+    summary = save_recording_html(
+        recording,
+        output_path=output_path,
+        title=title or source_path.name,
+        resolved_location=resolved_location,
+    )
     return output_path, summary
 
 
-def save_recording_html(recording: Recording, *, output_path: Path, title: str) -> PlotSummary:
+def save_recording_html(
+    recording: Recording,
+    *,
+    output_path: Path,
+    title: str,
+    resolved_location: geocoding.ResolvedTrackLocation | None = None,
+) -> PlotSummary:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    layout, summary = build_recording_layout(recording)
+    layout, summary = build_recording_layout(recording, resolved_location=resolved_location)
     html = file_html(layout, resources=CDN, title=title, theme=ZENBURN_THEME)
     html = _decorate_recording_html(html, title)
     output_path.write_text(html, encoding="utf-8")
@@ -346,7 +360,11 @@ def _decorate_recording_html(html: str, title: str) -> str:
     return html.replace("</body>", "    </div>\n  </body>", 1)
 
 
-def build_recording_layout(recording: Recording):
+def build_recording_layout(
+    recording: Recording,
+    *,
+    resolved_location: geocoding.ResolvedTrackLocation | None = None,
+):
     dt_fmt = DatetimeTickFormatter(
         seconds="%H:%M:%S",
         minutes="%H:%M:%S",
@@ -637,7 +655,7 @@ def build_recording_layout(recording: Recording):
 
     start_time, end_time = _recording_time_bounds(recording)
     total_distance_m = _track_distance_m(recording.locations) if recording.locations else None
-    layout_items = [_make_summary_div(recording, summary)]
+    layout_items = [_make_summary_div(recording, summary, resolved_location=resolved_location)]
     run_table_layout = _make_run_stats_layout(
         summary,
         start_time=start_time,
@@ -832,8 +850,13 @@ def build_recording_layout(recording: Recording):
     return column(layout_items, sizing_mode="stretch_width"), summary
 
 
-def _make_summary_div(recording: Recording, summary: PlotSummary) -> Div:
-    items = _summary_items(recording, summary)
+def _make_summary_div(
+    recording: Recording,
+    summary: PlotSummary,
+    *,
+    resolved_location: geocoding.ResolvedTrackLocation | None = None,
+) -> Div:
+    items = _summary_items(recording, summary, resolved_location=resolved_location)
     headers = "".join(
         f'<th style="padding:6px 8px;border-bottom:1px solid {ZENBURN_BORDER};color:{ZENBURN_MUTED};font-size:0.72rem;letter-spacing:0.03em;text-transform:uppercase;text-align:left;">{escape(label)}</th>'
         for label, _ in items
@@ -974,16 +997,23 @@ def _make_run_stats_layout(
     )
 
 
-def _summary_items(recording: Recording, summary: PlotSummary) -> list[tuple[str, str]]:
+def _summary_items(
+    recording: Recording,
+    summary: PlotSummary,
+    *,
+    resolved_location: geocoding.ResolvedTrackLocation | None = None,
+) -> list[tuple[str, str]]:
     start_time, end_time = _recording_time_bounds(recording)
     distance_m = _track_distance_m(recording.locations) if recording.locations else None
     max_speed = max((location.speed_kmh for location in recording.locations), default=None)
     max_heart_rate = max((heart_rate.bpm for heart_rate in recording.heart_rates), default=None)
+    location_label = resolved_location.label if resolved_location is not None else "–"
 
     return [
         ("Start", _format_datetime(start_time)),
         ("End", _format_datetime(end_time)),
         ("Duration", _format_duration(start_time, end_time)),
+        ("Location", location_label),
         ("Distance", _format_distance(distance_m)),
         ("Max speed", _format_speed(max_speed)),
         ("Max heart rate", _format_heart_rate(max_heart_rate)),

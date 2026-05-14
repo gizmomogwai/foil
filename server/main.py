@@ -16,10 +16,11 @@ from urllib.parse import quote, unquote
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 try:
-    from . import gpx, plotting
+    from . import geocoding, gpx, plotting
     from .gpx import load_recording
     from .plotting import default_html_output_path, write_recording_html
 except ImportError:  # pragma: no cover - allows `python server/main.py`
+    import geocoding
     import gpx
     import plotting
     from gpx import load_recording
@@ -167,7 +168,11 @@ class FoilApp:
             return _text_response(HTTPStatus.NOT_FOUND, "File not found")
 
         html_path = default_html_output_path(source_path)
-        if _is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__)) or _recording_html_cache_is_outdated(html_path):
+        if (
+            _is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__), Path(geocoding.__file__))
+            or _recording_html_cache_is_outdated(html_path)
+            or geocoding.location_cache_requires_refresh(source_path, html_path)
+        ):
             try:
                 write_recording_html(source_path, output_path=html_path, title=source_path.name)
             except (OSError, ValueError) as exc:

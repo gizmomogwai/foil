@@ -80,6 +80,15 @@ class Recording:
         }
 
 
+@dataclass(slots=True, frozen=True)
+class TrackCenter:
+    lat: float
+    lon: float
+
+    def to_json(self) -> dict[str, float]:
+        return {"lat": self.lat, "lon": self.lon}
+
+
 def load_recording(path: Path) -> Recording:
     path = Path(path)
     opener = gzip.open if path.suffix == ".gz" else open
@@ -183,6 +192,22 @@ def compute_rms(accelerations: list[Acceleration], window_secs: float = 0.5) -> 
         rms_values.append((window_sum / (upper - lower)) ** 0.5)
 
     return ([_to_ms(acceleration.time) for acceleration in accelerations], rms_values)
+
+
+def average_location_center(locations: Iterable[Location]) -> TrackCenter | None:
+    lat_sum = 0.0
+    lon_sum = 0.0
+    count = 0
+
+    for location in locations:
+        lat_sum += location.lat
+        lon_sum += location.lon
+        count += 1
+
+    if count == 0:
+        return None
+
+    return TrackCenter(lat=lat_sum / count, lon=lon_sum / count)
 
 
 def _collect_samples(samples_el: ET.Element) -> tuple[list[HeartRate], list[Acceleration]]:

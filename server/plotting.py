@@ -6,6 +6,7 @@ from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from typing import Sequence
+from urllib.parse import quote
 
 from bokeh.embed import file_html
 from bokeh.layouts import column, row
@@ -211,15 +212,19 @@ RECORDING_PAGE_STYLE = f"""<style>
 html,body{{background:{ZENBURN_BG};color:{ZENBURN_FG}}}
 body[data-theme="zenburn"].foil-recording-page{{font-family:system-ui,sans-serif;margin:0;padding:20px;background:{ZENBURN_BG};color:{ZENBURN_FG}}}
 .foil-recording-shell{{max-width:1400px;margin:0 auto}}
-.foil-page-header{{display:flex;align-items:center;gap:14px;margin:0 0 18px}}
+.foil-page-header{{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 18px}}
+.foil-page-actions{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}
 .foil-page-title h1{{margin:0;color:{ZENBURN_YELLOW};font-size:1.4rem;line-height:1.2}}
 .foil-page-title p{{margin:3px 0 0;color:{ZENBURN_MUTED};font-size:0.92rem}}
-.foil-page-action{{display:inline-block;padding:6px 14px;border:1px solid {ZENBURN_BORDER};border-radius:6px;background:{ZENBURN_SURFACE};color:{ZENBURN_FG};text-decoration:none;font-weight:600}}
+.foil-page-inline-form{{margin:0}}
+.foil-page-action{{display:inline-flex;align-items:center;justify-content:center;padding:6px 14px;border:1px solid {ZENBURN_BORDER};border-radius:6px;background:{ZENBURN_SURFACE};color:{ZENBURN_FG};text-decoration:none;font-weight:600;cursor:pointer;font:inherit;line-height:1.2}}
 .foil-page-action:hover{{background:{ZENBURN_GRID};color:{ZENBURN_YELLOW}}}
+.foil-page-action-danger{{background:{ZENBURN_RED};border-color:#bc7f7f;color:{ZENBURN_INK}}}
+.foil-page-action-danger:hover{{background:{ZENBURN_RED_SOFT};color:{ZENBURN_INK}}}
 div[data-root-id]{{display:block !important}}
 </style>"""
 
-RECORDING_HTML_VERSION = "zenburn-track-map-v11"
+RECORDING_HTML_VERSION = "zenburn-track-map-v12"
 RECORDING_HTML_VERSION_MARKER = (
     f'<meta name="foil-recording-html-version" content="{RECORDING_HTML_VERSION}">'
 )
@@ -315,6 +320,7 @@ def write_recording_html(
         recording,
         output_path=output_path,
         title=title or source_path.name,
+        recording_name=source_path.name,
         resolved_location=resolved_location,
     )
     return output_path, summary
@@ -325,18 +331,20 @@ def save_recording_html(
     *,
     output_path: Path,
     title: str,
+    recording_name: str,
     resolved_location: geocoding.ResolvedTrackLocation | None = None,
 ) -> PlotSummary:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     layout, summary = build_recording_layout(recording, resolved_location=resolved_location)
     html = file_html(layout, resources=CDN, title=title, theme=ZENBURN_THEME)
-    html = _decorate_recording_html(html, title)
+    html = _decorate_recording_html(html, title, recording_name)
     output_path.write_text(html, encoding="utf-8")
     return summary
 
 
-def _decorate_recording_html(html: str, title: str) -> str:
+def _decorate_recording_html(html: str, title: str, recording_name: str) -> str:
     safe_title = escape(title)
+    cache_action = f"/delete/cache/{quote(recording_name)}"
     html = html.replace(
         "</head>",
         f"  {RECORDING_HTML_VERSION_MARKER}\n  {RECORDING_PAGE_STYLE}\n</head>",
@@ -348,7 +356,12 @@ def _decorate_recording_html(html: str, title: str) -> str:
             '<body data-theme="zenburn" class="foil-recording-page">\n'
             '    <div class="foil-recording-shell">\n'
             '      <header class="foil-page-header">\n'
-            '        <a class="foil-page-action" href="/">Back to recordings</a>\n'
+            '        <div class="foil-page-actions">\n'
+            '          <a class="foil-page-action" href="/">Back to recordings</a>\n'
+            f'          <form class="foil-page-inline-form" method="post" action="{cache_action}" onsubmit="return confirm(\'Delete cached HTML and location data for this track?\')">\n'
+            '            <button type="submit" class="foil-page-action foil-page-action-danger">Delete cached data</button>\n'
+            "          </form>\n"
+            "        </div>\n"
             '        <div class="foil-page-title">\n'
             f"          <h1>{safe_title}</h1>\n"
             "          <p>Track details</p>\n"

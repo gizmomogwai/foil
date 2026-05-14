@@ -138,6 +138,9 @@ class FoilApp:
         if method == "POST" and path.startswith("/delete/error-report/"):
             return self._delete_error_report(path.removeprefix("/delete/error-report/"))
 
+        if method == "POST" and path.startswith("/delete/cache/"):
+            return self._delete_recording_cache(path.removeprefix("/delete/cache/"))
+
         if method == "POST" and path.startswith("/delete/"):
             return self._delete_recording(path.removeprefix("/delete/"))
 
@@ -276,9 +279,23 @@ class FoilApp:
 
         try:
             path.unlink()
-            html_path = default_html_output_path(path)
-            if html_path.exists():
-                html_path.unlink()
+            _delete_recording_cache_files(path)
+        except OSError as exc:
+            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+
+        return _redirect_home()
+
+    def _delete_recording_cache(self, raw_name: str) -> HttpResponse:
+        safe_name = _sanitize_recording_name(raw_name)
+        if safe_name is None:
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        path = self.state.uploads_dir / safe_name
+        if not path.exists():
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        try:
+            _delete_recording_cache_files(path)
         except OSError as exc:
             return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
 
@@ -544,6 +561,19 @@ def _recording_html_cache_is_outdated(output_path: Path) -> bool:
         return True
 
     return plotting.RECORDING_HTML_VERSION_MARKER not in head
+
+
+def _recording_cache_paths(source_path: Path) -> tuple[Path, ...]:
+    return (
+        default_html_output_path(source_path),
+        geocoding.default_location_cache_path(source_path),
+    )
+
+
+def _delete_recording_cache_files(source_path: Path) -> None:
+    for cache_path in _recording_cache_paths(source_path):
+        if cache_path.exists():
+            cache_path.unlink()
 
 
 def _status_line(status: HTTPStatus) -> str:

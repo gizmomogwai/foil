@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import quote
 
-from server.geocoding import ResolvedTrackLocation
+from server.geocoding import ResolvedTrackLocation, default_location_cache_path
 from server.gpx import TrackCenter
 from server.main import AppState, FoilApp
 
@@ -157,6 +157,8 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("Track details", html)
         self.assertIn("Track Map", html)
         self.assertIn('href="/">Back to recordings</a>', html)
+        self.assertIn(f'action="/delete/cache/{quote(path.name)}"', html)
+        self.assertIn("Delete cached data", html)
         self.assertIn("Heart Rate", html)
         self.assertIn("Acceleration Magnitude |a|", html)
         self.assertIn("Details (", html)
@@ -248,12 +250,14 @@ class FoilAppTests(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
         self.assertEqual(body, payload)
 
-    def test_delete_recording_removes_gpx_and_html_sidecar(self):
+    def test_delete_recording_removes_gpx_and_all_track_sidecars(self):
         name = "2026-05-11T10:00:05.gpx.gz"
         path = self.uploads_dir / name
         html_path = self.uploads_dir / "2026-05-11T10:00:05.html"
+        location_cache_path = default_location_cache_path(path)
         path.write_bytes(b"payload")
         html_path.write_text("cached", encoding="utf-8")
+        location_cache_path.write_text('{"cached":true}', encoding="utf-8")
 
         status, headers, body = call_app(self.app, method="POST", path=f"/delete/{name}")
 
@@ -262,6 +266,25 @@ class FoilAppTests(unittest.TestCase):
         self.assertEqual(body, b"")
         self.assertFalse(path.exists())
         self.assertFalse(html_path.exists())
+        self.assertFalse(location_cache_path.exists())
+
+    def test_delete_recording_cache_removes_sidecars_but_keeps_recording(self):
+        name = "2026-05-11T10:00:05.gpx.gz"
+        path = self.uploads_dir / name
+        html_path = self.uploads_dir / "2026-05-11T10:00:05.html"
+        location_cache_path = default_location_cache_path(path)
+        path.write_bytes(b"payload")
+        html_path.write_text("cached", encoding="utf-8")
+        location_cache_path.write_text('{"cached":true}', encoding="utf-8")
+
+        status, headers, body = call_app(self.app, method="POST", path=f"/delete/cache/{name}")
+
+        self.assertEqual(status, "303 See Other")
+        self.assertEqual(headers["Location"], "/")
+        self.assertEqual(body, b"")
+        self.assertTrue(path.exists())
+        self.assertFalse(html_path.exists())
+        self.assertFalse(location_cache_path.exists())
 
     def test_delete_error_report_removes_file(self):
         name = "2026-05-06T08:21:35-error.txt"

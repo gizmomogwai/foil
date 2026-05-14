@@ -9,6 +9,7 @@ A small Python server that stores Foil `.gpx.gz` recordings, accepts Foil error 
 - **Browse** all uploaded recordings
 - **Browse** uploaded error reports from the main page
 - **Delete** recordings and error reports from the main page
+- **Clear** per-track cached detail data (`.html` and `.location.json`) from the track detail view
 - **Resolve** and cache a nearby lake/locality from the average track center on recording detail pages
 - **Visualise** each recording with a tabular overview, an interactive run table that overlays selected segments, an OpenStreetMap track overlay, and per-chart toggles with optional detail plots
 - **Download** raw files

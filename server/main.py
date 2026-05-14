@@ -28,24 +28,51 @@ except ImportError:  # pragma: no cover - allows `python server/main.py`
 LOGGER = logging.getLogger("foil_server")
 
 COMMON_STYLE = """<style>
+:root{
+  color-scheme:dark;
+  --zenburn-bg:#3f3f3f;
+  --zenburn-surface:#4f4f4f;
+  --zenburn-surface-alt:#2b2b2b;
+  --zenburn-border:#709080;
+  --zenburn-fg:#dcdccc;
+  --zenburn-muted:#8f8f8f;
+  --zenburn-link:#8cd0d3;
+  --zenburn-link-hover:#93e0e3;
+  --zenburn-highlight:#f0dfaf;
+  --zenburn-primary:#7f9f7f;
+  --zenburn-primary-hover:#8fb28f;
+  --zenburn-primary-border:#6f8f6f;
+  --zenburn-danger:#cc9393;
+  --zenburn-danger-hover:#dca3a3;
+}
 *{box-sizing:border-box}
-body{font-family:system-ui,sans-serif;margin:0;padding:16px 20px;background:#0f0f0f;color:#e0e0e0}
+html,body{min-height:100%}
+body[data-theme="zenburn"]{font-family:system-ui,sans-serif;margin:0;padding:16px 20px;background:var(--zenburn-bg);color:var(--zenburn-fg);line-height:1.5}
 h1,h2{margin:0 0 12px}
-h2{font-size:1em;color:#aaa;margin-top:24px}
-table{width:100%;border-collapse:collapse;margin-bottom:16px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #2a2a2a}
-th{font-size:0.8em;color:#888}
-.empty{color:#666;font-style:italic}
-a{color:#58a6ff}
-a:hover{text-decoration:none}
-.btn{display:inline-block;padding:3px 10px;border-radius:4px;background:#1f6feb;color:#fff;text-decoration:none;font-size:0.85em}
-.btn:hover{background:#388bfd}
-.btn.secondary{background:#21262d;color:#c9d1d9}
-.btn.secondary:hover{background:#30363d}
+h1{color:var(--zenburn-highlight)}
+h2{font-size:1em;color:var(--zenburn-link);margin-top:24px}
+table{width:100%;border-collapse:collapse;margin-bottom:16px;background:var(--zenburn-surface-alt);border:1px solid var(--zenburn-border)}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(112,144,128,0.45)}
+tbody tr:hover{background:rgba(127,159,127,0.14)}
+th{font-size:0.8em;color:var(--zenburn-muted);letter-spacing:0.03em;text-transform:uppercase}
+.empty{color:var(--zenburn-muted);font-style:italic}
+a{color:var(--zenburn-link)}
+a:hover{color:var(--zenburn-link-hover);text-decoration:none}
+.btn{display:inline-block;padding:4px 12px;border:1px solid var(--zenburn-primary-border);border-radius:6px;background:var(--zenburn-primary);color:#1f1f1f;text-decoration:none;font-size:0.85em;font-weight:600}
+.btn:hover{background:var(--zenburn-primary-hover)}
+.btn.secondary{background:var(--zenburn-surface);border-color:var(--zenburn-border);color:var(--zenburn-fg)}
+.btn.secondary:hover{background:#5f5f5f}
+.danger{background:var(--zenburn-danger);border:1px solid #bc7f7f;color:#1f1f1f}
+.danger:hover{background:var(--zenburn-danger-hover)}
 form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-input[type=file]{color:#e0e0e0}
-button{padding:6px 14px;background:#1f6feb;color:#fff;border:none;border-radius:4px;cursor:pointer}
-button:hover{background:#388bfd}
+input[type=file]{color:var(--zenburn-fg)}
+input[type=file]::file-selector-button{margin-right:10px;padding:6px 12px;border:1px solid var(--zenburn-border);border-radius:6px;background:var(--zenburn-surface);color:var(--zenburn-fg);cursor:pointer}
+input[type=file]::file-selector-button:hover{background:#5f5f5f}
+button{padding:6px 14px;background:var(--zenburn-primary);color:#1f1f1f;border:1px solid var(--zenburn-primary-border);border-radius:6px;cursor:pointer;font-weight:600}
+button:hover{background:var(--zenburn-primary-hover)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--zenburn-surface-alt);border:1px solid var(--zenburn-border);border-radius:8px;padding:12px}
+code{padding:0.1em 0.35em;background:#5f5f5f;border-radius:4px;color:var(--zenburn-highlight)}
+.note{color:var(--zenburn-muted)}
 </style>"""
 
 
@@ -80,16 +107,21 @@ class FoilApp:
         path = environ.get("PATH_INFO", "/")
 
         if method == "GET" and path == "/":
-            return _html_response(render_index(list_files(self.state.uploads_dir)))
+            return _html_response(
+                render_index(
+                    recordings=list_files(self.state.uploads_dir),
+                    error_reports=list_error_reports(self.state.error_reports_dir),
+                )
+            )
 
         if method == "POST" and path == "/upload":
             return self._save_upload(
                 environ=environ,
                 destination_dir=self.state.uploads_dir,
                 fallback_name="upload.gpx.gz",
-                invalid_message="Only .gpx.gz files accepted",
+                invalid_message="Only <timestamp>.gpx.gz files accepted",
                 upload_label="recording",
-                is_valid_name=lambda name: name.endswith(".gpx.gz"),
+                is_valid_name=is_recording_file_name,
             )
 
         if method == "POST" and path == "/upload/error-report":
@@ -102,8 +134,20 @@ class FoilApp:
                 is_valid_name=is_error_report_file_name,
             )
 
+        if method == "POST" and path.startswith("/delete/error-report/"):
+            return self._delete_error_report(path.removeprefix("/delete/error-report/"))
+
+        if method == "POST" and path.startswith("/delete/"):
+            return self._delete_recording(path.removeprefix("/delete/"))
+
         if method == "GET" and path.startswith("/files/"):
             return self._recording_html(path.removeprefix("/files/"))
+
+        if method == "GET" and path.startswith("/errors/"):
+            return self._error_report_html(path.removeprefix("/errors/"))
+
+        if method == "GET" and path.startswith("/download/error-report/"):
+            return self._download_error_report(path.removeprefix("/download/error-report/"))
 
         if method == "GET" and path.startswith("/download/"):
             return self._download_file(path.removeprefix("/download/"))
@@ -123,7 +167,7 @@ class FoilApp:
             return _text_response(HTTPStatus.NOT_FOUND, "File not found")
 
         html_path = default_html_output_path(source_path)
-        if _is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__)):
+        if _is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__)) or _recording_html_cache_is_outdated(html_path):
             try:
                 write_recording_html(source_path, output_path=html_path, title=source_path.name)
             except (OSError, ValueError) as exc:
@@ -156,6 +200,42 @@ class FoilApp:
             body=body,
         )
 
+    def _error_report_html(self, raw_name: str) -> HttpResponse:
+        safe_name = _sanitize_error_report_name(raw_name)
+        if safe_name is None:
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        path = self.state.error_reports_dir / safe_name
+        if not path.exists():
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+
+        return _html_response(render_error_report(safe_name, content))
+
+    def _download_error_report(self, raw_name: str) -> HttpResponse:
+        safe_name = _sanitize_error_report_name(raw_name)
+        if safe_name is None:
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        path = self.state.error_reports_dir / safe_name
+        if not path.exists():
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        body = path.read_bytes()
+        return HttpResponse(
+            status=_status_line(HTTPStatus.OK),
+            headers=[
+                ("Content-Type", "text/plain; charset=utf-8"),
+                ("Content-Disposition", f'attachment; filename="{safe_name}"'),
+                ("Content-Length", str(len(body))),
+            ],
+            body=body,
+        )
+
     def _recording_json(self, raw_name: str) -> HttpResponse:
         safe_name = _sanitize_recording_name(raw_name)
         if safe_name is None:
@@ -179,6 +259,41 @@ class FoilApp:
             ],
             body=body,
         )
+
+    def _delete_recording(self, raw_name: str) -> HttpResponse:
+        safe_name = _sanitize_recording_name(raw_name)
+        if safe_name is None:
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        path = self.state.uploads_dir / safe_name
+        if not path.exists():
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        try:
+            path.unlink()
+            html_path = default_html_output_path(path)
+            if html_path.exists():
+                html_path.unlink()
+        except OSError as exc:
+            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+
+        return _redirect_home()
+
+    def _delete_error_report(self, raw_name: str) -> HttpResponse:
+        safe_name = _sanitize_error_report_name(raw_name)
+        if safe_name is None:
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        path = self.state.error_reports_dir / safe_name
+        if not path.exists():
+            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        try:
+            path.unlink()
+        except OSError as exc:
+            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+
+        return _redirect_home()
 
     def _save_upload(
         self,
@@ -213,18 +328,32 @@ class FoilApp:
         )
 
 
-def render_index(files: list[str]) -> str:
-    if files:
-        rows = "\n".join(
+def render_index(*, recordings: list[str], error_reports: list[str]) -> str:
+    if recordings:
+        recording_rows = "\n".join(
             f"""<tr>
   <td><a href="/files/{quote(file_name)}">{escape(file_name)}</a></td>
   <td><a class="btn" href="/files/{quote(file_name)}">View</a></td>
   <td><a class="btn secondary" href="/download/{quote(file_name)}">Download</a></td>
+  <td>{render_delete_form(f"/delete/{quote(file_name)}", confirm_message=f"Delete recording {file_name}?")}</td>
 </tr>"""
-            for file_name in files
+            for file_name in recordings
         )
     else:
-        rows = '<tr><td colspan="3" class="empty">No recordings yet. Upload one below.</td></tr>'
+        recording_rows = '<tr><td colspan="4" class="empty">No recordings yet. Upload one below.</td></tr>'
+
+    if error_reports:
+        error_rows = "\n".join(
+            f"""<tr>
+  <td><a href="/errors/{quote(file_name)}">{escape(file_name)}</a></td>
+  <td><a class="btn" href="/errors/{quote(file_name)}">View</a></td>
+  <td><a class="btn secondary" href="/download/error-report/{quote(file_name)}">Download</a></td>
+  <td>{render_delete_form(f"/delete/error-report/{quote(file_name)}")}</td>
+</tr>"""
+            for file_name in error_reports
+        )
+    else:
+        error_rows = '<tr><td colspan="4" class="empty">No error reports yet.</td></tr>'
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -234,11 +363,18 @@ def render_index(files: list[str]) -> str:
 <title>Foil Recordings</title>
 {COMMON_STYLE}
 </head>
-<body>
+<body data-theme="zenburn">
 <h1>🏃 Foil Recordings</h1>
+<h2>Recordings</h2>
 <table>
-<thead><tr><th>File</th><th></th><th></th></tr></thead>
-<tbody>{rows}</tbody>
+<thead><tr><th>File</th><th></th><th></th><th></th></tr></thead>
+<tbody>{recording_rows}</tbody>
+</table>
+
+<h2>Error reports</h2>
+<table>
+<thead><tr><th>File</th><th></th><th></th><th></th></tr></thead>
+<tbody>{error_rows}</tbody>
 </table>
 
 <h2>Upload a recording</h2>
@@ -246,19 +382,58 @@ def render_index(files: list[str]) -> str:
   <input type="file" name="file" accept=".gpx.gz" required>
   <button type="submit">Upload</button>
 </form>
+<p class="note">Accepted filenames: <code>2026-05-11T10:00:05.gpx.gz</code>.</p>
 
 <h2>Upload an error report</h2>
 <form method="post" action="/upload/error-report" enctype="multipart/form-data">
   <input type="file" name="file" accept=".txt,text/plain" required>
   <button type="submit">Upload</button>
 </form>
-<p style="color:#888">Accepted filenames: <code>2026-05-06T08:21:35-error.txt</code> (legacy <code>Foil-error-2026-05-06T08:21:35.txt</code> still accepted). Error reports are stored separately from recordings.</p>
+<p class="note">Accepted filenames: <code>2026-05-06T08:21:35-error.txt</code> (legacy <code>Foil-error-2026-05-06T08:21:35.txt</code> still accepted). Error reports are stored separately from recordings.</p>
+</body>
+</html>"""
+
+
+def render_delete_form(action: str, confirm_message: str | None = None) -> str:
+    onsubmit = ""
+    if confirm_message is not None:
+        confirm_js = escape(f"return confirm({json.dumps(confirm_message)})", quote=True)
+        onsubmit = f' onsubmit="{confirm_js}"'
+    return f'<form method="post" action="{action}"{onsubmit}><button type="submit" class="danger">Delete</button></form>'
+
+
+def render_error_report(file_name: str, content: str) -> str:
+    safe_name = escape(file_name)
+    safe_content = escape(content)
+    download_url = f"/download/error-report/{quote(file_name)}"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{safe_name}</title>
+{COMMON_STYLE}
+</head>
+<body data-theme="zenburn">
+<h1>{safe_name}</h1>
+<p><a class="btn secondary" href="/">Back</a> <a class="btn" href="{download_url}">Download</a></p>
+<pre>{safe_content}</pre>
 </body>
 </html>"""
 
 
 def list_files(directory: Path) -> list[str]:
-    files = [path.name for path in directory.iterdir() if path.is_file() and path.name.endswith(".gpx.gz")]
+    files = [path.name for path in directory.iterdir() if path.is_file() and is_recording_file_name(path.name)]
+    return sorted(files, reverse=True)
+
+
+def is_recording_file_name(name: str) -> bool:
+    stem = name.removesuffix(".gpx.gz")
+    return stem != name and is_iso_file_timestamp(stem)
+
+
+def list_error_reports(directory: Path) -> list[str]:
+    files = [path.name for path in directory.iterdir() if path.is_file() and is_error_report_file_name(path.name)]
     return sorted(files, reverse=True)
 
 
@@ -328,12 +503,20 @@ def _read_upload(environ) -> tuple[str | None, bytes]:
 
 
 def _sanitize_recording_name(raw_name: str) -> str | None:
+    return _sanitize_name(raw_name, is_recording_file_name)
+
+
+def _sanitize_error_report_name(raw_name: str) -> str | None:
+    return _sanitize_name(raw_name, is_error_report_file_name)
+
+
+def _sanitize_name(raw_name: str, is_valid_name: Callable[[str], bool]) -> str | None:
     name = unquote(raw_name)
     if not name or "/" in name or "\\" in name or name in {".", ".."}:
         return None
     if name != Path(name).name:
         return None
-    if not (name.endswith(".gpx.gz") or name.endswith(".gpx")):
+    if not is_valid_name(name):
         return None
     return name
 
@@ -343,6 +526,19 @@ def _is_stale(output_path: Path, *inputs: Path) -> bool:
         return True
     output_mtime = output_path.stat().st_mtime
     return any(path.exists() and path.stat().st_mtime > output_mtime for path in inputs)
+
+
+def _recording_html_cache_is_outdated(output_path: Path) -> bool:
+    if not output_path.exists():
+        return True
+
+    try:
+        with output_path.open("r", encoding="utf-8", errors="ignore") as handle:
+            head = handle.read(8192)
+    except OSError:
+        return True
+
+    return plotting.RECORDING_HTML_VERSION_MARKER not in head
 
 
 def _status_line(status: HTTPStatus) -> str:
@@ -370,6 +566,14 @@ def _html_response(html: str) -> HttpResponse:
             ("Content-Length", str(len(body))),
         ],
         body=body,
+    )
+
+
+def _redirect_home() -> HttpResponse:
+    return HttpResponse(
+        status=_status_line(HTTPStatus.SEE_OTHER),
+        headers=[("Location", "/"), ("Content-Length", "0")],
+        body=b"",
     )
 
 

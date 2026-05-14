@@ -81,7 +81,7 @@ struct ContentView: View {
                     if let errorMessage = recorder.errorMessage {
                         Text(errorMessage)
                             .font(.caption2)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(recorder.state == .failed ? .red : .orange)
                             .lineLimit(3)
                             .multilineTextAlignment(.center)
                     }

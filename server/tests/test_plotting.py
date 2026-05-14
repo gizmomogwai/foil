@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import unittest
+
+from bokeh.models import DataTable, Div, Toggle
+from bokeh.models.layouts import Column, Row
+
+from server.gpx import Acceleration, HeartRate, Location, Recording
+from server.plotting import build_recording_layout
+
+
+class BuildRecordingLayoutTests(unittest.TestCase):
+    def test_layout_starts_with_summary_then_map_then_toggleable_graphs(self):
+        start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
+        recording = Recording(
+            locations=[
+                Location(time=start, lat=47.0, lon=8.0, ele=405.0, speed_kmh=14.4, hacc=5.0),
+                Location(time=start + timedelta(seconds=60), lat=47.003, lon=8.0, ele=406.0, speed_kmh=18.0, hacc=5.0),
+                Location(time=start + timedelta(seconds=120), lat=47.006, lon=8.0, ele=407.0, speed_kmh=16.2, hacc=5.0),
+                Location(time=start + timedelta(seconds=180), lat=47.009, lon=8.0, ele=408.0, speed_kmh=19.8, hacc=5.0),
+            ],
+            heart_rates=[
+                HeartRate(time=start + timedelta(seconds=5), bpm=123.0),
+                HeartRate(time=start + timedelta(seconds=175), bpm=131.0),
+            ],
+            accelerations=[
+                Acceleration(time=start + timedelta(seconds=1.0), x=0.3, y=0.0, z=0.0, mag=0.3),
+                Acceleration(time=start + timedelta(seconds=1.2), x=0.4, y=0.0, z=0.0, mag=0.4),
+                Acceleration(time=start + timedelta(seconds=1.4), x=0.6, y=0.0, z=0.0, mag=0.6),
+                Acceleration(time=start + timedelta(seconds=1.6), x=2.8, y=0.0, z=0.0, mag=2.8),
+                Acceleration(time=start + timedelta(seconds=1.8), x=0.6, y=0.0, z=0.0, mag=0.6),
+                Acceleration(time=start + timedelta(seconds=2.0), x=0.4, y=0.0, z=0.0, mag=0.4),
+                Acceleration(time=start + timedelta(seconds=2.2), x=0.3, y=0.0, z=0.0, mag=0.3),
+            ],
+            rms_times_ms=[],
+            rms_values=[],
+        )
+
+        layout, _ = build_recording_layout(recording)
+
+        self.assertIsInstance(layout, Column)
+        self.assertEqual(len(layout.children), 7)
+        self.assertIsInstance(layout.children[0], Div)
+        self.assertIn("Rough Data", layout.children[0].text)
+        self.assertIn("<table", layout.children[0].text)
+        self.assertIn("Distance", layout.children[0].text)
+        self.assertIn("1.00 km", layout.children[0].text)
+        self.assertIn("Max heart rate", layout.children[0].text)
+        self.assertIn("131 bpm", layout.children[0].text)
+        self.assertIsInstance(layout.children[1], Column)
+        self.assertIn("Run Statistics", layout.children[1].children[0].text)
+        self.assertIsInstance(layout.children[1].children[1], DataTable)
+        self.assertEqual([column.title for column in layout.children[1].children[1].columns], [
+            "Run",
+            "Duration",
+            "Distance",
+            "Pumps",
+        ])
+        self.assertEqual(layout.children[1].children[1].source.data["label"], ["Total", "Run 1"])
+        self.assertEqual(layout.children[1].children[1].source.data["duration"], ["3m 00s", "3m 00s"])
+        self.assertEqual(layout.children[1].children[1].source.data["distance"], ["1.00 km", "1.00 km"])
+        self.assertEqual(layout.children[1].children[1].source.data["pump_count"], ["1", "1"])
+        run_table_callback = layout.children[1].children[1].source.selected.js_property_callbacks["change:indices"][0].code
+        self.assertIn("next.x.push(effectiveStartMs);", run_table_callback)
+        self.assertIn("next.x.push(eventTime);", run_table_callback)
+        self.assertIn("next.x.push(effectiveEndMs);", run_table_callback)
+        self.assertNotIn("new Date(", run_table_callback)
+        self.assertEqual(layout.children[2].title.text, "Track Map")
+        self.assertIsInstance(layout.children[3], Row)
+        self.assertEqual([child.label for child in layout.children[3].children], ["♥ Heart", "🪠 Accel", "⚡ Speed"])
+        self.assertTrue(all(isinstance(child, Toggle) for child in layout.children[3].children))
+
+        self.assertIsInstance(layout.children[4], Column)
+        self.assertFalse(layout.children[4].visible)
+        self.assertEqual(layout.children[4].children[1].title.text, "Heart Rate")
+
+        self.assertIsInstance(layout.children[5], Column)
+        self.assertFalse(layout.children[5].visible)
+        self.assertEqual(layout.children[5].children[1].title.text, "Acceleration Magnitude |a|")
+        self.assertIsInstance(layout.children[5].children[2], Toggle)
+        self.assertEqual(layout.children[5].children[2].label, "Details (2)")
+        self.assertIsInstance(layout.children[5].children[3], Column)
+        self.assertFalse(layout.children[5].children[3].visible)
+        self.assertEqual([child.title.text for child in layout.children[5].children[3].children], [
+            "Accumulated Pumps",
+            "Pump Cadence",
+        ])
+
+        self.assertIsInstance(layout.children[6], Column)
+        self.assertFalse(layout.children[6].visible)
+        self.assertEqual(layout.children[6].children[1].title.text, "Speed   ·   click to set reference time and map marker")
+        self.assertIsInstance(layout.children[6].children[2], Toggle)
+        self.assertEqual(layout.children[6].children[2].label, "Details (3)")
+        self.assertIsInstance(layout.children[6].children[3], Column)
+        self.assertFalse(layout.children[6].children[3].visible)
+        self.assertEqual([child.title.text for child in layout.children[6].children[3].children], [
+            "Speed EMA  (τ = 3 s, α = 1.000)",
+            "Speed Savitzky-Golay  (window ≈ 180.0 s, order 2)",
+            "Speed Gaussian  (σ ≈ 2.0 s)",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

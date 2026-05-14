@@ -213,7 +213,11 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         session.startActivity(with: startDate)
         builder.beginCollection(withStart: startDate) { [weak self] _, error in
             if let error {
-                self?.fail(error, context: "healthkit-begin-collection")
+                self?.reportNonFatalRecordingError(
+                    error,
+                    context: "healthkit-begin-collection",
+                    message: "HealthKit reported an error. Recording is still running."
+                )
             }
         }
 
@@ -363,6 +367,49 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         }
     }
 
+    /// Records a runtime issue without ending an already-running session.
+    private func reportNonFatalRecordingError(
+        _ error: Error,
+        context: String,
+        message: String,
+        file: String = #fileID,
+        function: String = #function,
+        line: Int = #line
+    ) {
+        writeErrorReport(
+            context: context,
+            error: error,
+            file: file,
+            function: function,
+            line: line
+        )
+        DispatchQueue.main.async {
+            guard self.state == .recording else { return }
+            self.errorMessage = message
+        }
+    }
+
+    private func locationErrorCode(for error: Error) -> CLError.Code? {
+        let nsError = error as NSError
+        guard nsError.domain == kCLErrorDomain else { return nil }
+        return CLError.Code(rawValue: nsError.code)
+    }
+
+    private func shouldIgnoreLocationError(_ error: Error) -> Bool {
+        locationErrorCode(for: error) == .locationUnknown
+    }
+
+    private func locationErrorMessage(for error: Error) -> String {
+        switch locationErrorCode(for: error) {
+        case .denied:
+            return "Location access was lost. Recording is still running, but GPS samples may be missing."
+        case .network:
+            return "Location networking failed. Recording is still running."
+        default:
+            return "GPS updates failed. Recording is still running."
+        }
+    }
+
     private func resetWorkoutSessionLifecycle() {
         workoutSessionLifecycleQueue.sync {
             workoutSessionEndRequested = false
@@ -450,7 +497,12 @@ extension WorkoutRecorder: CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        fail(error, context: "location-update")
+        guard !shouldIgnoreLocationError(error) else { return }
+        reportNonFatalRecordingError(
+            error,
+            context: "location-update",
+            message: locationErrorMessage(for: error)
+        )
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -459,12 +511,24 @@ extension WorkoutRecorder: CLLocationManagerDelegate {
             break
 
         case .denied, .restricted:
-            if state == .recording || state == .requestingAuthorization {
+            if state == .recording {
+                reportNonFatalRecordingError(
+                    RecorderError.locationAuthorizationDenied,
+                    context: "location-authorization",
+                    message: "Location access was lost. Recording is still running, but GPS samples may be missing."
+                )
+            } else if state == .requestingAuthorization {
                 fail(RecorderError.locationAuthorizationDenied, context: "location-authorization")
             }
 
         @unknown default:
-            if state == .recording || state == .requestingAuthorization {
+            if state == .recording {
+                reportNonFatalRecordingError(
+                    RecorderError.locationAuthorizationDenied,
+                    context: "location-authorization",
+                    message: "Location access changed unexpectedly. Recording is still running, but GPS samples may be missing."
+                )
+            } else if state == .requestingAuthorization {
                 fail(RecorderError.locationAuthorizationDenied, context: "location-authorization")
             }
         }
@@ -496,10 +560,11 @@ extension WorkoutRecorder: HKWorkoutSessionDelegate {
     func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         guard !shouldIgnoreWorkoutSessionFailure(error) else { return }
 
-        DispatchQueue.main.async {
-            guard self.state == .recording || self.state == .requestingAuthorization else { return }
-            self.fail(error, context: "healthkit-workout-session")
-        }
+        reportNonFatalRecordingError(
+            error,
+            context: "healthkit-workout-session",
+            message: "The workout session reported an error. Recording is still running."
+        )
     }
 }
 

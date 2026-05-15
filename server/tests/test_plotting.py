@@ -3,13 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from bokeh.models import DataTable, Div, Toggle
+from bokeh.models import DataTable, Div, HoverTool, Toggle
 from bokeh.models.layouts import Column, Row
 
 from server.geocoding import ResolvedTrackLocation
 from server.gpx import Acceleration, HeartRate, Location, Recording
 from server.gpx import TrackCenter
-from server.plotting import build_recording_layout
+from server.plotting import _gps_distance_speed_kmh, build_recording_layout
 
 
 class BuildRecordingLayoutTests(unittest.TestCase):
@@ -89,6 +89,7 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         self.assertIn("131 bpm", layout.children[0].text)
         self.assertIsInstance(layout.children[1], Column)
         self.assertIn("Run Statistics", layout.children[1].children[0].text)
+        self.assertIn("focus every chart", layout.children[1].children[0].text)
         self.assertIsInstance(layout.children[1].children[1], DataTable)
         self.assertEqual(
             [column.title for column in layout.children[1].children[1].columns],
@@ -118,6 +119,9 @@ class BuildRecordingLayoutTests(unittest.TestCase):
             .source.selected.js_property_callbacks["change:indices"][0]
             .code
         )
+        self.assertIn("time_range.start = effectiveStartMs;", run_table_callback)
+        self.assertIn("time_range.end = effectiveEndMs;", run_table_callback)
+        self.assertIn("let hasRunSelection = false;", run_table_callback)
         self.assertIn("next.x.push(effectiveStartMs);", run_table_callback)
         self.assertIn("next.x.push(eventTime);", run_table_callback)
         self.assertIn("next.x.push(effectiveEndMs);", run_table_callback)
@@ -159,6 +163,26 @@ class BuildRecordingLayoutTests(unittest.TestCase):
             layout.children[6].children[1].title.text,
             "Speed   ·   click to set reference time and map marker",
         )
+        speed_legend_labels = [
+            item.label["value"]
+            for item in layout.children[6].children[1].legend[0].items
+        ]
+        self.assertEqual(speed_legend_labels, ["Watch speed", "GPS distance speed"])
+        speed_hover_tools = [
+            tool
+            for tool in layout.children[6].children[1].tools
+            if isinstance(tool, HoverTool)
+        ]
+        self.assertEqual(len(speed_hover_tools), 1)
+        self.assertEqual(
+            speed_hover_tools[0].tooltips,
+            [
+                ("time", "@x{%H:%M:%S.%3N}"),
+                ("GPS speed", "@gps_speed_kmh{0.2f} km/h"),
+                ("speed", "@y{0.2f} km/h"),
+            ],
+        )
+        self.assertNotIn("Δt", str(speed_hover_tools[0].tooltips))
         self.assertIsInstance(layout.children[6].children[2], Toggle)
         self.assertEqual(layout.children[6].children[2].label, "Details (3)")
         self.assertIsInstance(layout.children[6].children[3], Column)
@@ -171,6 +195,29 @@ class BuildRecordingLayoutTests(unittest.TestCase):
                 "Speed Gaussian  (σ ≈ 2.0 s)",
             ],
         )
+
+    def test_gps_distance_speed_matches_constant_motion_track(self):
+        start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
+        meters_per_second = 2.5
+        lat_step = meters_per_second / 111_111.0
+        locations = [
+            Location(
+                time=start + timedelta(seconds=index),
+                lat=47.0 + lat_step * index,
+                lon=8.0,
+                ele=405.0,
+                speed_kmh=0.0,
+                hacc=5.0,
+            )
+            for index in range(20)
+        ]
+
+        gps_speed = _gps_distance_speed_kmh(locations, smoothing_window_s=15.0)
+
+        self.assertEqual(len(gps_speed), len(locations))
+        self.assertTrue(all(value >= 0.0 for value in gps_speed))
+        self.assertAlmostEqual(float(gps_speed[10]), 9.0, delta=0.4)
+        self.assertAlmostEqual(float(gps_speed[-1]), 9.0, delta=0.4)
 
     def test_layout_summary_shows_resolved_location(self):
         start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)

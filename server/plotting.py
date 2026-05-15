@@ -16,7 +16,6 @@ from bokeh.models import (
     CrosshairTool,
     DataTable,
     CustomJS,
-    CustomJSHover,
     DatetimeTickFormatter,
     Div,
     HoverTool,
@@ -33,38 +32,39 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import savgol_filter
 
-from . import geocoding
+from . import geocoding, zenburn
 from .gpx import Location, Recording, load_recording
 
 PUMP_MIN_HEIGHT_G = 1.2
 PUMP_MIN_DISTANCE_S = 0.30
 PUMP_MIN_PROMINENCE = 0.15
-PUMP_RATE_SIGMA_S = 10.0
+PUMP_RATE_SIGMA_S = 5.0
 
 RUN_MIN_SPEED_KMH = 5.0
 RUN_MERGE_GAP_S = 15.0
 RUN_MIN_DURATION_S = 5.0
+GPS_SPEED_SMOOTH_WINDOW_S = 15.0
 
 EARTH_RADIUS_M = 6_371_000.0
 
-ZENBURN_BG = "#3f3f3f"
-ZENBURN_SURFACE = "#4f4f4f"
-ZENBURN_SURFACE_ALT = "#2b2b2b"
-ZENBURN_BORDER = "#709080"
-ZENBURN_GRID = "#5f5f5f"
-ZENBURN_FG = "#dcdccc"
-ZENBURN_MUTED = "#8f8f8f"
-ZENBURN_YELLOW = "#f0dfaf"
-ZENBURN_CYAN = "#8cd0d3"
-ZENBURN_CYAN_SOFT = "#93e0e3"
-ZENBURN_GREEN = "#7f9f7f"
-ZENBURN_GREEN_SOFT = "#8fb28f"
-ZENBURN_RED = "#cc9393"
-ZENBURN_RED_SOFT = "#dca3a3"
-ZENBURN_ORANGE = "#dfaf8f"
-ZENBURN_MAGENTA = "#dc8cc3"
-ZENBURN_SELECTION = "rgba(95, 127, 95, 0.35)"
-ZENBURN_INK = "#1f1f1f"
+ZENBURN_BG = zenburn.ZENBURN_BG
+ZENBURN_SURFACE = zenburn.ZENBURN_SURFACE
+ZENBURN_SURFACE_ALT = zenburn.ZENBURN_SURFACE_ALT
+ZENBURN_BORDER = zenburn.ZENBURN_BORDER
+ZENBURN_GRID = zenburn.ZENBURN_GRID
+ZENBURN_FG = zenburn.ZENBURN_FG
+ZENBURN_MUTED = zenburn.ZENBURN_MUTED
+ZENBURN_YELLOW = zenburn.ZENBURN_YELLOW
+ZENBURN_CYAN = zenburn.ZENBURN_CYAN
+ZENBURN_CYAN_SOFT = zenburn.ZENBURN_CYAN_SOFT
+ZENBURN_GREEN = zenburn.ZENBURN_GREEN
+ZENBURN_GREEN_SOFT = zenburn.ZENBURN_GREEN_SOFT
+ZENBURN_RED = zenburn.ZENBURN_RED
+ZENBURN_RED_SOFT = zenburn.ZENBURN_RED_SOFT
+ZENBURN_ORANGE = zenburn.ZENBURN_ORANGE
+ZENBURN_MAGENTA = zenburn.ZENBURN_MAGENTA
+ZENBURN_SELECTION = zenburn.ZENBURN_SELECTION
+ZENBURN_INK = zenburn.ZENBURN_INK
 
 ZENBURN_THEME = Theme(
     json={
@@ -98,127 +98,9 @@ ZENBURN_THEME = Theme(
     }
 )
 
-ZENBURN_BUTTON_STYLESHEET = f"""
-:host {{
-  --color:{ZENBURN_FG};
-  --inverted-color:{ZENBURN_INK};
-  --default:{ZENBURN_SURFACE};
-  --default-border:{ZENBURN_BORDER};
-  --default-hover:{ZENBURN_GRID};
-  --default-hover-border:{ZENBURN_YELLOW};
-  --default-active:{ZENBURN_GRID};
-  --default-active-border:{ZENBURN_YELLOW};
-  --default-disabled:{ZENBURN_SURFACE};
-  --default-disabled-border:{ZENBURN_BORDER};
-  --primary:{ZENBURN_CYAN};
-  --primary-border:{ZENBURN_CYAN};
-  --primary-hover:{ZENBURN_CYAN_SOFT};
-  --primary-hover-border:{ZENBURN_CYAN_SOFT};
-  --primary-active:{ZENBURN_CYAN_SOFT};
-  --primary-active-border:{ZENBURN_CYAN};
-  --primary-disabled:{ZENBURN_CYAN};
-  --primary-disabled-border:{ZENBURN_CYAN};
-  --success:{ZENBURN_GREEN};
-  --success-border:{ZENBURN_GREEN};
-  --success-hover:{ZENBURN_GREEN_SOFT};
-  --success-hover-border:{ZENBURN_GREEN_SOFT};
-  --success-active:{ZENBURN_GREEN_SOFT};
-  --success-active-border:{ZENBURN_GREEN};
-  --success-disabled:{ZENBURN_GREEN};
-  --success-disabled-border:{ZENBURN_GREEN};
-  --warning:{ZENBURN_YELLOW};
-  --warning-border:{ZENBURN_YELLOW};
-  --warning-hover:{ZENBURN_ORANGE};
-  --warning-hover-border:{ZENBURN_ORANGE};
-  --warning-active:{ZENBURN_ORANGE};
-  --warning-active-border:{ZENBURN_YELLOW};
-  --warning-disabled:{ZENBURN_YELLOW};
-  --warning-disabled-border:{ZENBURN_YELLOW};
-  --danger:{ZENBURN_RED};
-  --danger-border:{ZENBURN_RED};
-  --danger-hover:{ZENBURN_RED_SOFT};
-  --danger-hover-border:{ZENBURN_RED_SOFT};
-  --danger-active:{ZENBURN_RED_SOFT};
-  --danger-active-border:{ZENBURN_RED};
-  --danger-disabled:{ZENBURN_RED};
-  --danger-disabled-border:{ZENBURN_RED};
-  --light:{ZENBURN_SURFACE};
-  --light-border:{ZENBURN_BORDER};
-  --light-hover:{ZENBURN_GRID};
-  --light-hover-border:{ZENBURN_YELLOW};
-  --light-active:{ZENBURN_GRID};
-  --light-active-border:{ZENBURN_YELLOW};
-  --light-disabled:{ZENBURN_SURFACE};
-  --light-disabled-border:{ZENBURN_BORDER};
-}}
-"""
-
-ZENBURN_DATA_TABLE_STYLESHEET = f"""
-:host {{
-  --color:{ZENBURN_FG};
-  --border-color:{ZENBURN_BORDER};
-  --special:{ZENBURN_SURFACE_ALT};
-  --odd:{ZENBURN_BG};
-  --muted-text:{ZENBURN_MUTED};
-  --selected:{ZENBURN_SELECTION};
-}}
-.bk-data-table {{
-  background:{ZENBURN_SURFACE_ALT};
-  color:{ZENBURN_FG};
-  border:1px solid {ZENBURN_BORDER};
-  border-radius:8px;
-}}
-.slick-header-columns {{
-  background:{ZENBURN_SURFACE};
-  border-bottom:1px solid {ZENBURN_BORDER};
-}}
-.slick-header-column,
-.slick-header-column.ui-state-default {{
-  background:{ZENBURN_SURFACE};
-  color:{ZENBURN_YELLOW};
-  border-right:1px solid {ZENBURN_BORDER};
-  font-size:0.72rem;
-  letter-spacing:0.03em;
-  text-transform:uppercase;
-}}
-.slick-header-column:hover {{
-  background:{ZENBURN_GRID};
-}}
-.slick-viewport,
-.slick-pane {{
-  background:{ZENBURN_SURFACE_ALT};
-}}
-.slick-row {{
-  background:{ZENBURN_SURFACE_ALT};
-  color:{ZENBURN_FG};
-}}
-.slick-row.odd {{
-  background:{ZENBURN_BG};
-}}
-.slick-cell {{
-  color:{ZENBURN_FG};
-}}
-.slick-cell.active {{
-  border-color:{ZENBURN_YELLOW};
-}}
-"""
-
-RECORDING_PAGE_STYLE = f"""<style>
-:root{{color-scheme:dark}}
-html,body{{background:{ZENBURN_BG};color:{ZENBURN_FG}}}
-body[data-theme="zenburn"].foil-recording-page{{font-family:system-ui,sans-serif;margin:0;padding:20px;background:{ZENBURN_BG};color:{ZENBURN_FG}}}
-.foil-recording-shell{{max-width:1400px;margin:0 auto}}
-.foil-page-header{{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 18px}}
-.foil-page-actions{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}
-.foil-page-title h1{{margin:0;color:{ZENBURN_YELLOW};font-size:1.4rem;line-height:1.2}}
-.foil-page-title p{{margin:3px 0 0;color:{ZENBURN_MUTED};font-size:0.92rem}}
-.foil-page-inline-form{{margin:0}}
-.foil-page-action{{display:inline-flex;align-items:center;justify-content:center;padding:6px 14px;border:1px solid {ZENBURN_BORDER};border-radius:6px;background:{ZENBURN_SURFACE};color:{ZENBURN_FG};text-decoration:none;font-weight:600;cursor:pointer;font:inherit;line-height:1.2}}
-.foil-page-action:hover{{background:{ZENBURN_GRID};color:{ZENBURN_YELLOW}}}
-.foil-page-action-danger{{background:{ZENBURN_RED};border-color:#bc7f7f;color:{ZENBURN_INK}}}
-.foil-page-action-danger:hover{{background:{ZENBURN_RED_SOFT};color:{ZENBURN_INK}}}
-div[data-root-id]{{display:block !important}}
-</style>"""
+ZENBURN_BUTTON_STYLESHEET = zenburn.ZENBURN_BUTTON_STYLESHEET
+ZENBURN_DATA_TABLE_STYLESHEET = zenburn.ZENBURN_DATA_TABLE_STYLESHEET
+RECORDING_PAGE_STYLE = zenburn.RECORDING_PAGE_STYLE
 
 RECORDING_HTML_VERSION = "zenburn-track-map-v12"
 RECORDING_HTML_VERSION_MARKER = (
@@ -393,7 +275,20 @@ def build_recording_layout(
     heart_main_plots = []
     accel_main_plots = []
     accel_detail_plots = []
-    x_range = None
+    start_time, end_time = _recording_time_bounds(recording)
+    shared_time_range = None
+    if start_time is not None and end_time is not None:
+        range_start_ms = start_time.timestamp() * 1000
+        range_end_ms = end_time.timestamp() * 1000
+        if range_end_ms <= range_start_ms:
+            range_start_ms -= 1000
+            range_end_ms += 1000
+        shared_time_range = Range1d(
+            start=range_start_ms,
+            end=range_end_ms,
+            reset_start=range_start_ms,
+            reset_end=range_end_ms,
+        )
 
     runs = detect_runs(recording.locations)
     pump_idx = np.array([], dtype=int)
@@ -404,30 +299,12 @@ def build_recording_layout(
     pump_cadence_full_source = None
     pump_cadence_selected_source = None
 
-    delta_fmt = CustomJSHover(
-        args={"ref": ref_source},
-        code="""
-            const r = ref.data['ref'][0];
-            if (!r) return '\u2013';
-            const d     = value - r;
-            const sign  = d >= 0 ? '+' : '-';
-            const abs_d = Math.abs(d);
-            const ms    = Math.round(abs_d % 1000);
-            const sec   = Math.floor(abs_d /  1000) % 60;
-            const min   = Math.floor(abs_d / 60000);
-            return sign + min + ':'
-                 + String(sec).padStart(2, '0') + '.'
-                 + String(ms).padStart(3, '0');
-        """,
-    )
-
     def _make_source(times: Sequence[datetime], **cols):
         xms = [time.timestamp() * 1000 for time in times]
         return ColumnDataSource(data={"x": list(times), "xms": xms, **cols})
 
     def _make_fig(title: str, ylabel: str):
-        nonlocal x_range
-        kw = {"x_range": x_range} if x_range is not None else {}
+        kw = {"x_range": shared_time_range} if shared_time_range is not None else {}
         plot = figure(
             title=title,
             height=panel_h,
@@ -436,8 +313,6 @@ def build_recording_layout(
             tools=tools,
             **kw,
         )
-        if x_range is None:
-            x_range = plot.x_range
         plot.xaxis.formatter = dt_fmt
         plot.yaxis.axis_label = ylabel
         plot.grid.grid_line_alpha = 0.3
@@ -454,12 +329,14 @@ def build_recording_layout(
         all_spans.append(span)
         return plot
 
-    def _hover(extra_tooltips):
+    def _hover(extra_tooltips, *, attachment: str = "vertical", renderers=None):
+        kwargs = {"renderers": renderers} if renderers is not None else {}
         return HoverTool(
-            tooltips=[("time", "@x{%H:%M:%S.%3N}"), ("Δt", "@xms{custom}")]
-            + extra_tooltips,
-            formatters={"@x": "datetime", "@xms": delta_fmt},
+            tooltips=[("time", "@x{%H:%M:%S.%3N}")] + extra_tooltips,
+            formatters={"@x": "datetime"},
             mode="vline",
+            attachment=attachment,
+            **kwargs,
         )
 
     def _register_plot(plot, bucket):
@@ -525,10 +402,34 @@ def build_recording_layout(
     if recording.locations:
         times = [location.time for location in recording.locations]
         speeds = [location.speed_kmh for location in recording.locations]
-        source = _make_source(times, y=speeds)
+        gps_distance_speed_kmh = _gps_distance_speed_kmh(recording.locations)
+        source = _make_source(
+            times,
+            y=speeds,
+            gps_speed_kmh=gps_distance_speed_kmh.tolist(),
+        )
         plot = _make_fig("Speed", "km/h")
-        plot.line("x", "y", source=source, color=ZENBURN_CYAN, line_width=1.5)
+        plot.line(
+            "x",
+            "y",
+            source=source,
+            color=ZENBURN_CYAN,
+            line_width=1.5,
+            legend_label="Watch speed",
+        )
+        gps_speed_renderer = plot.line(
+            "x",
+            "gps_speed_kmh",
+            source=source,
+            color=ZENBURN_GREEN_SOFT,
+            line_width=2,
+            line_dash="dashed",
+            alpha=0.95,
+            legend_label="GPS distance speed",
+        )
         _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
+        plot.legend.location = "top_left"
+        plot.legend.click_policy = "hide"
 
         run_colors = [ZENBURN_CYAN, ZENBURN_YELLOW]
 
@@ -545,7 +446,15 @@ def build_recording_layout(
                 )
 
         _add_run_bands(plot)
-        plot.add_tools(_hover([("speed", "@y{0.2f} km/h")]))
+        plot.add_tools(
+            _hover(
+                [
+                    ("GPS speed", "@gps_speed_kmh{0.2f} km/h"),
+                    ("speed", "@y{0.2f} km/h"),
+                ],
+                renderers=[gps_speed_renderer],
+            )
+        )
         _register_plot(plot, speed_main_plots)
 
         spd = np.clip(np.array(speeds, dtype=float), 0.0, None)
@@ -721,7 +630,6 @@ def build_recording_layout(
     )
     summary = PlotSummary(pump_count=int(len(pump_idx)), runs=run_summaries)
 
-    start_time, end_time = _recording_time_bounds(recording)
     total_distance_m = (
         _track_distance_m(recording.locations) if recording.locations else None
     )
@@ -795,6 +703,8 @@ def build_recording_layout(
         run_table = run_table_layout.children[1]
         run_table_source = run_table.source
         run_callback_args = {"run_table_source": run_table_source}
+        if shared_time_range is not None:
+            run_callback_args["time_range"] = shared_time_range
         run_callback_parts = []
         for index, (full_source, overlay_source, time_field) in enumerate(
             run_overlay_specs
@@ -808,10 +718,10 @@ def build_recording_layout(
                     for (const key in source) {{
                         next[key] = [];
                     }}
-                    if (indices.length) {{
+                    if (hasRunSelection) {{
                         const times = source['{time_field}'];
                         for (let row = 0; row < times.length; row++) {{
-                            if (times[row] >= start_ms && times[row] <= end_ms) {{
+                            if (times[row] >= effectiveStartMs && times[row] <= effectiveEndMs) {{
                                 for (const key in source) {{
                                     next[key].push(source[key][row]);
                                 }}
@@ -828,8 +738,6 @@ def build_recording_layout(
             run_callback_parts.append("""
                 {
                     const next = {x: [], xms: [], y: []};
-                    const effectiveStartMs = indices.length ? start_ms : run_table_source.data.start_ms[0];
-                    const effectiveEndMs = indices.length ? end_ms : run_table_source.data.end_ms[0];
                     next.x.push(effectiveStartMs);
                     next.xms.push(effectiveStartMs);
                     next.y.push(0);
@@ -868,8 +776,6 @@ def build_recording_layout(
                     for (const key in source) {
                         next[key] = [];
                     }
-                    const effectiveStartMs = indices.length ? start_ms : run_table_source.data.start_ms[0];
-                    const effectiveEndMs = indices.length ? end_ms : run_table_source.data.end_ms[0];
                     const times = source.xms;
                     for (let row = 0; row < times.length; row++) {
                         if (times[row] >= effectiveStartMs && times[row] <= effectiveEndMs) {
@@ -888,14 +794,25 @@ def build_recording_layout(
                 args=run_callback_args,
                 code="""
                     const indices = cb_obj.indices;
-                    let start_ms = 0;
-                    let end_ms = 0;
+                    let effectiveStartMs = run_table_source.data.start_ms[0];
+                    let effectiveEndMs = run_table_source.data.end_ms[0];
+                    let hasRunSelection = false;
                     if (indices.length) {
                         const selected = indices[0];
-                        start_ms = run_table_source.data.start_ms[selected];
-                        end_ms = run_table_source.data.end_ms[selected];
+                        effectiveStartMs = run_table_source.data.start_ms[selected];
+                        effectiveEndMs = run_table_source.data.end_ms[selected];
+                        hasRunSelection = selected !== 0;
                     }
-                """ + "".join(run_callback_parts),
+                """
+                + (
+                    """
+                    time_range.start = effectiveStartMs;
+                    time_range.end = effectiveEndMs;
+                    """
+                    if shared_time_range is not None
+                    else ""
+                )
+                + "".join(run_callback_parts),
             ),
         )
 
@@ -1085,7 +1002,7 @@ def _make_run_stats_layout(
             text=(
                 '<section style="margin:0 0 6px;">'
                 f'<h3 style="margin:0;color:{ZENBURN_MUTED};font-size:0.8rem;letter-spacing:0.03em;text-transform:uppercase;">'
-                "Run Statistics · click a row to overlay that segment, or Total to restore the full track"
+                "Run Statistics · click a run row to focus every chart on that segment, or Total to restore the full track"
                 "</h3>"
                 "</section>"
             )
@@ -1183,6 +1100,55 @@ def _format_heart_rate(heart_rate_bpm: float | None) -> str:
     if heart_rate_bpm is None:
         return "–"
     return f"{heart_rate_bpm:.0f} bpm"
+
+
+def _gps_distance_speed_kmh(
+    locations: Sequence[Location],
+    *,
+    smoothing_window_s: float = GPS_SPEED_SMOOTH_WINDOW_S,
+) -> np.ndarray:
+    if not locations:
+        return np.array([], dtype=float)
+    if len(locations) == 1:
+        return np.array([0.0], dtype=float)
+
+    times_sec = np.array(
+        [location.time.timestamp() for location in locations], dtype=float
+    )
+    cumulative_distance_m = np.zeros(len(locations), dtype=float)
+    for index, (first, second) in enumerate(zip(locations, locations[1:]), start=1):
+        cumulative_distance_m[index] = cumulative_distance_m[index - 1] + (
+            _haversine_distance_m(first.lat, first.lon, second.lat, second.lon)
+        )
+
+    positive_dt = np.diff(times_sec)
+    positive_dt = positive_dt[positive_dt > 0]
+    dt_median = float(np.median(positive_dt)) if len(positive_dt) else 1.0
+    fs = 1.0 / dt_median if dt_median > 0 else 1.0
+    window_points = _bounded_odd_window(
+        len(locations),
+        max(5, int(round(smoothing_window_s * fs)) | 1),
+        minimum=5,
+        polyorder=1,
+    )
+    half_window = 1 if window_points is None else max(1, window_points // 2)
+
+    gps_speed_kmh = np.zeros(len(locations), dtype=float)
+    for index in range(len(locations)):
+        lower = max(0, index - half_window)
+        upper = min(len(locations) - 1, index + half_window)
+        delta_t = times_sec[upper] - times_sec[lower]
+        if delta_t <= 0:
+            if index > 0:
+                gps_speed_kmh[index] = gps_speed_kmh[index - 1]
+            continue
+        gps_speed_kmh[index] = (
+            (cumulative_distance_m[upper] - cumulative_distance_m[lower])
+            / delta_t
+            * 3.6
+        )
+
+    return gps_speed_kmh
 
 
 def _track_distance_m(locations: Sequence[Location]) -> float:

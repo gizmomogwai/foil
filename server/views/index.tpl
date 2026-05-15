@@ -1,12 +1,4 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Foil Recordings</title>
-{{!common_style}}
-</head>
-<body data-theme="zenburn">
+% rebase('layout.tpl', title='Foil Recordings', common_style=common_style)
 <h1>🏃 Foil Recordings</h1>
 <h2>Recordings</h2>
 <table>
@@ -59,5 +51,3 @@
   <button type="submit">Upload</button>
 </form>
 <p class="note">Accepted filenames: <code>2026-05-06T08:21:35-error.txt</code> (legacy <code>Foil-error-2026-05-06T08:21:35.txt</code> still accepted). Error reports are stored separately from recordings.</p>
-</body>
-</html>

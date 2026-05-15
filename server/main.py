@@ -15,60 +15,12 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from bottle import Bottle, HTTPResponse, request, template
 
-from . import geocoding, gpx, plotting
+from . import geocoding, gpx, plotting, zenburn
 from .gpx import load_recording
 from .plotting import default_html_output_path, write_recording_html
 
 LOGGER = logging.getLogger("foil_server")
 VIEWS_DIR = Path(__file__).with_name("views")
-
-COMMON_STYLE = """<style>
-:root{
-  color-scheme:dark;
-  --zenburn-bg:#3f3f3f;
-  --zenburn-surface:#4f4f4f;
-  --zenburn-surface-alt:#2b2b2b;
-  --zenburn-border:#709080;
-  --zenburn-fg:#dcdccc;
-  --zenburn-muted:#8f8f8f;
-  --zenburn-link:#8cd0d3;
-  --zenburn-link-hover:#93e0e3;
-  --zenburn-highlight:#f0dfaf;
-  --zenburn-primary:#7f9f7f;
-  --zenburn-primary-hover:#8fb28f;
-  --zenburn-primary-border:#6f8f6f;
-  --zenburn-danger:#cc9393;
-  --zenburn-danger-hover:#dca3a3;
-}
-*{box-sizing:border-box}
-html,body{min-height:100%}
-body[data-theme="zenburn"]{font-family:system-ui,sans-serif;margin:0;padding:16px 20px;background:var(--zenburn-bg);color:var(--zenburn-fg);line-height:1.5}
-h1,h2{margin:0 0 12px}
-h1{color:var(--zenburn-highlight)}
-h2{font-size:1em;color:var(--zenburn-link);margin-top:24px}
-table{width:100%;border-collapse:collapse;margin-bottom:16px;background:var(--zenburn-surface-alt);border:1px solid var(--zenburn-border)}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(112,144,128,0.45)}
-tbody tr:hover{background:rgba(127,159,127,0.14)}
-th{font-size:0.8em;color:var(--zenburn-muted);letter-spacing:0.03em;text-transform:uppercase}
-.empty{color:var(--zenburn-muted);font-style:italic}
-a{color:var(--zenburn-link)}
-a:hover{color:var(--zenburn-link-hover);text-decoration:none}
-.btn{display:inline-block;padding:4px 12px;border:1px solid var(--zenburn-primary-border);border-radius:6px;background:var(--zenburn-primary);color:#1f1f1f;text-decoration:none;font-size:0.85em;font-weight:600}
-.btn:hover{background:var(--zenburn-primary-hover)}
-.btn.secondary{background:var(--zenburn-surface);border-color:var(--zenburn-border);color:var(--zenburn-fg)}
-.btn.secondary:hover{background:#5f5f5f}
-.danger{background:var(--zenburn-danger);border:1px solid #bc7f7f;color:#1f1f1f}
-.danger:hover{background:var(--zenburn-danger-hover)}
-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-input[type=file]{color:var(--zenburn-fg)}
-input[type=file]::file-selector-button{margin-right:10px;padding:6px 12px;border:1px solid var(--zenburn-border);border-radius:6px;background:var(--zenburn-surface);color:var(--zenburn-fg);cursor:pointer}
-input[type=file]::file-selector-button:hover{background:#5f5f5f}
-button{padding:6px 14px;background:var(--zenburn-primary);color:#1f1f1f;border:1px solid var(--zenburn-primary-border);border-radius:6px;cursor:pointer;font-weight:600}
-button:hover{background:var(--zenburn-primary-hover)}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--zenburn-surface-alt);border:1px solid var(--zenburn-border);border-radius:8px;padding:12px}
-code{padding:0.1em 0.35em;background:#5f5f5f;border-radius:4px;color:var(--zenburn-highlight)}
-.note{color:var(--zenburn-muted)}
-</style>"""
 
 
 @dataclass(slots=True, frozen=True)
@@ -89,7 +41,6 @@ def create_app(state: AppState) -> Bottle:
         return html_response(
             render_template(
                 "index.tpl",
-                common_style=COMMON_STYLE,
                 recordings=list_files(state.uploads_dir),
                 error_reports=list_error_reports(state.error_reports_dir),
                 quote=quote,
@@ -283,7 +234,6 @@ def create_app(state: AppState) -> Bottle:
 def render_error_report(file_name: str, content: str) -> str:
     return render_template(
         "error_report.tpl",
-        common_style=COMMON_STYLE,
         file_name=file_name,
         content=content,
         download_url=f"/download/error-report/{quote(file_name)}",
@@ -291,7 +241,12 @@ def render_error_report(file_name: str, content: str) -> str:
 
 
 def render_template(template_name: str, **kwargs) -> str:
-    return template(template_name, template_lookup=[str(VIEWS_DIR)], **kwargs)
+    return template(
+        template_name,
+        template_lookup=[str(VIEWS_DIR)],
+        common_style=zenburn.COMMON_STYLE,
+        **kwargs,
+    )
 
 
 def render_delete_form(action: str, confirm_message: str | None = None) -> str:

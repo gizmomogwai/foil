@@ -191,7 +191,7 @@ class RecordingLocationCacheTests(unittest.TestCase):
                 default_location_cache_path(second_source_path),
             )
 
-    def test_resolve_recording_location_caches_failures_for_retry_window(self):
+    def test_resolve_recording_location_does_not_cache_lookup_failures(self):
         requests_seen = []
 
         def fetcher(request, _timeout):
@@ -206,6 +206,7 @@ class RecordingLocationCacheTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tempdir:
             source_path = Path(tempdir) / "2026-05-11T10:00:05.gpx.gz"
+            cache_path = default_location_cache_path(source_path)
             recording = sample_recording()
 
             first = resolve_recording_location(source_path, recording, service=service)
@@ -213,7 +214,8 @@ class RecordingLocationCacheTests(unittest.TestCase):
 
             self.assertIsNone(first)
             self.assertIsNone(second)
-            self.assertEqual(len(requests_seen), 1)
+            self.assertEqual(len(requests_seen), 2)
+            self.assertFalse(cache_path.exists())
 
     def test_location_cache_requires_refresh_until_cache_exists(self):
         with tempfile.TemporaryDirectory() as tempdir:
@@ -252,6 +254,33 @@ class RecordingLocationCacheTests(unittest.TestCase):
             html_path.write_text("<html></html>", encoding="utf-8")
 
             self.assertFalse(location_cache_requires_refresh(source_path, html_path))
+
+    def test_location_cache_requires_refresh_ignores_failed_cache_entries(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            source_path = Path(tempdir) / "2026-05-11T10:00:05.gpx.gz"
+            html_path = Path(tempdir) / "2026-05-11T10:00:05.html"
+            cache_path = default_location_cache_path(source_path)
+            source_path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "radius_m": 2000,
+                        "entries": [
+                            {
+                                "status": "failed",
+                                "checked_at": "2026-05-11T10:00:05+00:00",
+                                "center": {"lat": 47.01, "lon": 8.01},
+                                "error": "network unavailable",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            html_path.write_text("<html></html>", encoding="utf-8")
+
+            self.assertTrue(location_cache_requires_refresh(source_path, html_path))
 
 
 if __name__ == "__main__":

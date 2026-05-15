@@ -88,7 +88,8 @@ class LocationLookupServiceTests(unittest.TestCase):
             logs.output[0],
         )
         self.assertIn(
-            "Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1]
+            "Location lookup replay helper (Overpass Turbo, not requested URL): https://overpass-turbo.eu/?Q=",
+            logs.output[1],
         )
         self.assertIn("&R", logs.output[1])
 
@@ -126,7 +127,8 @@ class LocationLookupServiceTests(unittest.TestCase):
             logs.output[0],
         )
         self.assertIn(
-            "Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1]
+            "Location lookup replay helper (Overpass Turbo, not requested URL): https://overpass-turbo.eu/?Q=",
+            logs.output[1],
         )
         self.assertIn(
             "Location lookup request: GET https://nominatim.test/reverse?",

@@ -2,49 +2,49 @@ from __future__ import annotations
 
 THEME_NAME = "zenburn"
 
-ZENBURN_BG = "#3f3f3f"
-ZENBURN_SURFACE = "#4f4f4f"
-ZENBURN_SURFACE_ALT = "#2b2b2b"
-ZENBURN_BORDER = "#709080"
-ZENBURN_GRID = "#5f5f5f"
-ZENBURN_FG = "#dcdccc"
-ZENBURN_MUTED = "#8f8f8f"
-ZENBURN_YELLOW = "#f0dfaf"
-ZENBURN_CYAN = "#8cd0d3"
-ZENBURN_CYAN_SOFT = "#93e0e3"
-ZENBURN_GREEN = "#7f9f7f"
-ZENBURN_GREEN_SOFT = "#8fb28f"
-ZENBURN_RED = "#cc9393"
-ZENBURN_RED_SOFT = "#dca3a3"
-ZENBURN_ORANGE = "#dfaf8f"
-ZENBURN_MAGENTA = "#dc8cc3"
-ZENBURN_SELECTION = "rgba(95, 127, 95, 0.35)"
-ZENBURN_INK = "#1f1f1f"
+BG = "#3f3f3f"
+SURFACE = "#4f4f4f"
+SURFACE_ALT = "#2b2b2b"
+BORDER = "#709080"
+GRID = "#5f5f5f"
+FG = "#dcdccc"
+MUTED = "#8f8f8f"
+YELLOW = "#f0dfaf"
+CYAN = "#8cd0d3"
+CYAN_SOFT = "#93e0e3"
+GREEN = "#7f9f7f"
+GREEN_SOFT = "#8fb28f"
+RED = "#cc9393"
+RED_SOFT = "#dca3a3"
+ORANGE = "#dfaf8f"
+MAGENTA = "#dc8cc3"
+SELECTION = "rgba(95, 127, 95, 0.35)"
+INK = "#1f1f1f"
 
-ZENBURN_CSS_VARIABLES = f"""
+CSS_VARIABLES = f"""
 :root {{
   color-scheme:dark;
-  --zenburn-bg:{ZENBURN_BG};
-  --zenburn-surface:{ZENBURN_SURFACE};
-  --zenburn-surface-alt:{ZENBURN_SURFACE_ALT};
-  --zenburn-border:{ZENBURN_BORDER};
-  --zenburn-grid:{ZENBURN_GRID};
-  --zenburn-fg:{ZENBURN_FG};
-  --zenburn-muted:{ZENBURN_MUTED};
-  --zenburn-link:{ZENBURN_CYAN};
-  --zenburn-link-hover:{ZENBURN_CYAN_SOFT};
-  --zenburn-highlight:{ZENBURN_YELLOW};
-  --zenburn-primary:{ZENBURN_GREEN};
-  --zenburn-primary-hover:{ZENBURN_GREEN_SOFT};
+  --zenburn-bg:{BG};
+  --zenburn-surface:{SURFACE};
+  --zenburn-surface-alt:{SURFACE_ALT};
+  --zenburn-border:{BORDER};
+  --zenburn-grid:{GRID};
+  --zenburn-fg:{FG};
+  --zenburn-muted:{MUTED};
+  --zenburn-link:{CYAN};
+  --zenburn-link-hover:{CYAN_SOFT};
+  --zenburn-highlight:{YELLOW};
+  --zenburn-primary:{GREEN};
+  --zenburn-primary-hover:{GREEN_SOFT};
   --zenburn-primary-border:#6f8f6f;
-  --zenburn-danger:{ZENBURN_RED};
-  --zenburn-danger-hover:{ZENBURN_RED_SOFT};
-  --zenburn-ink:{ZENBURN_INK};
+  --zenburn-danger:{RED};
+  --zenburn-danger-hover:{RED_SOFT};
+  --zenburn-ink:{INK};
 }}
 """
 
 COMMON_STYLE = f"""<style>
-{ZENBURN_CSS_VARIABLES}
+{CSS_VARIABLES}
 *{{box-sizing:border-box}}
 html,body{{min-height:100%}}
 body[data-theme="{THEME_NAME}"]{{font-family:system-ui,sans-serif;margin:0;padding:16px 20px;background:var(--zenburn-bg);color:var(--zenburn-fg);line-height:1.5}}
@@ -76,7 +76,7 @@ code{{padding:0.1em 0.35em;background:var(--zenburn-grid);border-radius:4px;colo
 </style>"""
 
 RECORDING_PAGE_STYLE = f"""<style>
-{ZENBURN_CSS_VARIABLES}
+{CSS_VARIABLES}
 html,body{{background:var(--zenburn-bg);color:var(--zenburn-fg)}}
 body[data-theme="{THEME_NAME}"].foil-recording-page{{font-family:system-ui,sans-serif;margin:0;padding:20px;background:var(--zenburn-bg);color:var(--zenburn-fg)}}
 .foil-recording-shell{{max-width:1400px;margin:0 auto}}
@@ -92,107 +92,107 @@ body[data-theme="{THEME_NAME}"].foil-recording-page{{font-family:system-ui,sans-
 div[data-root-id]{{display:block !important}}
 </style>"""
 
-ZENBURN_BUTTON_STYLESHEET = f"""
+BUTTON_STYLESHEET = f"""
 :host {{
-  --color:{ZENBURN_FG};
-  --inverted-color:{ZENBURN_INK};
-  --default:{ZENBURN_SURFACE};
-  --default-border:{ZENBURN_BORDER};
-  --default-hover:{ZENBURN_GRID};
-  --default-hover-border:{ZENBURN_YELLOW};
-  --default-active:{ZENBURN_GRID};
-  --default-active-border:{ZENBURN_YELLOW};
-  --default-disabled:{ZENBURN_SURFACE};
-  --default-disabled-border:{ZENBURN_BORDER};
-  --primary:{ZENBURN_CYAN};
-  --primary-border:{ZENBURN_CYAN};
-  --primary-hover:{ZENBURN_CYAN_SOFT};
-  --primary-hover-border:{ZENBURN_CYAN_SOFT};
-  --primary-active:{ZENBURN_CYAN_SOFT};
-  --primary-active-border:{ZENBURN_CYAN};
-  --primary-disabled:{ZENBURN_CYAN};
-  --primary-disabled-border:{ZENBURN_CYAN};
-  --success:{ZENBURN_GREEN};
-  --success-border:{ZENBURN_GREEN};
-  --success-hover:{ZENBURN_GREEN_SOFT};
-  --success-hover-border:{ZENBURN_GREEN_SOFT};
-  --success-active:{ZENBURN_GREEN_SOFT};
-  --success-active-border:{ZENBURN_GREEN};
-  --success-disabled:{ZENBURN_GREEN};
-  --success-disabled-border:{ZENBURN_GREEN};
-  --warning:{ZENBURN_YELLOW};
-  --warning-border:{ZENBURN_YELLOW};
-  --warning-hover:{ZENBURN_ORANGE};
-  --warning-hover-border:{ZENBURN_ORANGE};
-  --warning-active:{ZENBURN_ORANGE};
-  --warning-active-border:{ZENBURN_YELLOW};
-  --warning-disabled:{ZENBURN_YELLOW};
-  --warning-disabled-border:{ZENBURN_YELLOW};
-  --danger:{ZENBURN_RED};
-  --danger-border:{ZENBURN_RED};
-  --danger-hover:{ZENBURN_RED_SOFT};
-  --danger-hover-border:{ZENBURN_RED_SOFT};
-  --danger-active:{ZENBURN_RED_SOFT};
-  --danger-active-border:{ZENBURN_RED};
-  --danger-disabled:{ZENBURN_RED};
-  --danger-disabled-border:{ZENBURN_RED};
-  --light:{ZENBURN_SURFACE};
-  --light-border:{ZENBURN_BORDER};
-  --light-hover:{ZENBURN_GRID};
-  --light-hover-border:{ZENBURN_YELLOW};
-  --light-active:{ZENBURN_GRID};
-  --light-active-border:{ZENBURN_YELLOW};
-  --light-disabled:{ZENBURN_SURFACE};
-  --light-disabled-border:{ZENBURN_BORDER};
+  --color:{FG};
+  --inverted-color:{INK};
+  --default:{SURFACE};
+  --default-border:{BORDER};
+  --default-hover:{GRID};
+  --default-hover-border:{YELLOW};
+  --default-active:{GRID};
+  --default-active-border:{YELLOW};
+  --default-disabled:{SURFACE};
+  --default-disabled-border:{BORDER};
+  --primary:{CYAN};
+  --primary-border:{CYAN};
+  --primary-hover:{CYAN_SOFT};
+  --primary-hover-border:{CYAN_SOFT};
+  --primary-active:{CYAN_SOFT};
+  --primary-active-border:{CYAN};
+  --primary-disabled:{CYAN};
+  --primary-disabled-border:{CYAN};
+  --success:{GREEN};
+  --success-border:{GREEN};
+  --success-hover:{GREEN_SOFT};
+  --success-hover-border:{GREEN_SOFT};
+  --success-active:{GREEN_SOFT};
+  --success-active-border:{GREEN};
+  --success-disabled:{GREEN};
+  --success-disabled-border:{GREEN};
+  --warning:{YELLOW};
+  --warning-border:{YELLOW};
+  --warning-hover:{ORANGE};
+  --warning-hover-border:{ORANGE};
+  --warning-active:{ORANGE};
+  --warning-active-border:{YELLOW};
+  --warning-disabled:{YELLOW};
+  --warning-disabled-border:{YELLOW};
+  --danger:{RED};
+  --danger-border:{RED};
+  --danger-hover:{RED_SOFT};
+  --danger-hover-border:{RED_SOFT};
+  --danger-active:{RED_SOFT};
+  --danger-active-border:{RED};
+  --danger-disabled:{RED};
+  --danger-disabled-border:{RED};
+  --light:{SURFACE};
+  --light-border:{BORDER};
+  --light-hover:{GRID};
+  --light-hover-border:{YELLOW};
+  --light-active:{GRID};
+  --light-active-border:{YELLOW};
+  --light-disabled:{SURFACE};
+  --light-disabled-border:{BORDER};
 }}
 """
 
-ZENBURN_DATA_TABLE_STYLESHEET = f"""
+DATA_TABLE_STYLESHEET = f"""
 :host {{
-  --color:{ZENBURN_FG};
-  --border-color:{ZENBURN_BORDER};
-  --special:{ZENBURN_SURFACE_ALT};
-  --odd:{ZENBURN_BG};
-  --muted-text:{ZENBURN_MUTED};
-  --selected:{ZENBURN_SELECTION};
+  --color:{FG};
+  --border-color:{BORDER};
+  --special:{SURFACE_ALT};
+  --odd:{BG};
+  --muted-text:{MUTED};
+  --selected:{SELECTION};
 }}
 .bk-data-table {{
-  background:{ZENBURN_SURFACE_ALT};
-  color:{ZENBURN_FG};
-  border:1px solid {ZENBURN_BORDER};
+  background:{SURFACE_ALT};
+  color:{FG};
+  border:1px solid {BORDER};
   border-radius:8px;
 }}
 .slick-header-columns {{
-  background:{ZENBURN_SURFACE};
-  border-bottom:1px solid {ZENBURN_BORDER};
+  background:{SURFACE};
+  border-bottom:1px solid {BORDER};
 }}
 .slick-header-column,
 .slick-header-column.ui-state-default {{
-  background:{ZENBURN_SURFACE};
-  color:{ZENBURN_YELLOW};
-  border-right:1px solid {ZENBURN_BORDER};
+  background:{SURFACE};
+  color:{YELLOW};
+  border-right:1px solid {BORDER};
   font-size:0.72rem;
   letter-spacing:0.03em;
   text-transform:uppercase;
 }}
 .slick-header-column:hover {{
-  background:{ZENBURN_GRID};
+  background:{GRID};
 }}
 .slick-viewport,
 .slick-pane {{
-  background:{ZENBURN_SURFACE_ALT};
+  background:{SURFACE_ALT};
 }}
 .slick-row {{
-  background:{ZENBURN_SURFACE_ALT};
-  color:{ZENBURN_FG};
+  background:{SURFACE_ALT};
+  color:{FG};
 }}
 .slick-row.odd {{
-  background:{ZENBURN_BG};
+  background:{BG};
 }}
 .slick-cell {{
-  color:{ZENBURN_FG};
+  color:{FG};
 }}
 .slick-cell.active {{
-  border-color:{ZENBURN_YELLOW};
+  border-color:{YELLOW};
 }}
 """

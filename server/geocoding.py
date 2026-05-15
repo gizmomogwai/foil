@@ -92,7 +92,10 @@ class LocationLookupService:
             "Location lookup request: %s %s", request.get_method(), request.full_url
         )
         if request.data:
-            LOGGER.info("Location lookup replay: %s", _request_log_url(request))
+            LOGGER.info(
+                "Location lookup replay helper (Overpass Turbo, not requested URL): %s",
+                _request_log_url(request),
+            )
         payload = self.fetcher(request, self.timeout_s)
         return json.loads(payload.decode("utf-8"))
 
@@ -280,6 +283,8 @@ def _request_log_url(request: Request) -> str:
     if not data:
         return request.full_url
 
+    # POST requests still go to the configured Overpass endpoint; this builds a
+    # browser-friendly replay link for logs.
     query_text = data.decode("utf-8")
     return f"https://overpass-turbo.eu/?{urlencode({'Q': query_text})}&R"
 

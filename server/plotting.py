@@ -43,63 +43,44 @@ PUMP_RATE_SIGMA_S = 5.0
 RUN_MIN_SPEED_KMH = 5.0
 RUN_MERGE_GAP_S = 15.0
 RUN_MIN_DURATION_S = 5.0
-GPS_SPEED_SMOOTH_WINDOW_S = 15.0
+GPS_SPEED_SMOOTH_WINDOW_S = 5.0
 
 EARTH_RADIUS_M = 6_371_000.0
-
-ZENBURN_BG = zenburn.ZENBURN_BG
-ZENBURN_SURFACE = zenburn.ZENBURN_SURFACE
-ZENBURN_SURFACE_ALT = zenburn.ZENBURN_SURFACE_ALT
-ZENBURN_BORDER = zenburn.ZENBURN_BORDER
-ZENBURN_GRID = zenburn.ZENBURN_GRID
-ZENBURN_FG = zenburn.ZENBURN_FG
-ZENBURN_MUTED = zenburn.ZENBURN_MUTED
-ZENBURN_YELLOW = zenburn.ZENBURN_YELLOW
-ZENBURN_CYAN = zenburn.ZENBURN_CYAN
-ZENBURN_CYAN_SOFT = zenburn.ZENBURN_CYAN_SOFT
-ZENBURN_GREEN = zenburn.ZENBURN_GREEN
-ZENBURN_GREEN_SOFT = zenburn.ZENBURN_GREEN_SOFT
-ZENBURN_RED = zenburn.ZENBURN_RED
-ZENBURN_RED_SOFT = zenburn.ZENBURN_RED_SOFT
-ZENBURN_ORANGE = zenburn.ZENBURN_ORANGE
-ZENBURN_MAGENTA = zenburn.ZENBURN_MAGENTA
-ZENBURN_SELECTION = zenburn.ZENBURN_SELECTION
-ZENBURN_INK = zenburn.ZENBURN_INK
 
 ZENBURN_THEME = Theme(
     json={
         "attrs": {
             "Plot": {
-                "background_fill_color": ZENBURN_BG,
-                "border_fill_color": ZENBURN_BG,
-                "outline_line_color": ZENBURN_BORDER,
+                "background_fill_color": zenburn.BG,
+                "border_fill_color": zenburn.BG,
+                "outline_line_color": zenburn.BORDER,
             },
             "Axis": {
-                "axis_line_color": ZENBURN_BORDER,
-                "major_tick_line_color": ZENBURN_BORDER,
-                "minor_tick_line_color": ZENBURN_BORDER,
-                "major_label_text_color": ZENBURN_FG,
-                "axis_label_text_color": ZENBURN_FG,
+                "axis_line_color": zenburn.BORDER,
+                "major_tick_line_color": zenburn.BORDER,
+                "minor_tick_line_color": zenburn.BORDER,
+                "major_label_text_color": zenburn.FG,
+                "axis_label_text_color": zenburn.FG,
             },
             "Grid": {
-                "grid_line_color": ZENBURN_GRID,
+                "grid_line_color": zenburn.GRID,
                 "grid_line_alpha": 0.35,
             },
             "Title": {
-                "text_color": ZENBURN_YELLOW,
+                "text_color": zenburn.YELLOW,
             },
             "Legend": {
-                "background_fill_color": ZENBURN_SURFACE_ALT,
+                "background_fill_color": zenburn.SURFACE_ALT,
                 "background_fill_alpha": 0.92,
-                "border_line_color": ZENBURN_BORDER,
-                "label_text_color": ZENBURN_FG,
+                "border_line_color": zenburn.BORDER,
+                "label_text_color": zenburn.FG,
             },
         }
     }
 )
 
-ZENBURN_BUTTON_STYLESHEET = zenburn.ZENBURN_BUTTON_STYLESHEET
-ZENBURN_DATA_TABLE_STYLESHEET = zenburn.ZENBURN_DATA_TABLE_STYLESHEET
+ZENBURN_BUTTON_STYLESHEET = zenburn.BUTTON_STYLESHEET
+ZENBURN_DATA_TABLE_STYLESHEET = zenburn.DATA_TABLE_STYLESHEET
 RECORDING_PAGE_STYLE = zenburn.RECORDING_PAGE_STYLE
 
 RECORDING_HTML_VERSION = "zenburn-track-map-v12"
@@ -320,7 +301,7 @@ def build_recording_layout(
         span = Span(
             location=0,
             dimension="height",
-            line_color=ZENBURN_YELLOW,
+            line_color=zenburn.YELLOW,
             line_dash="dashed",
             line_width=1.5,
             visible=False,
@@ -351,12 +332,12 @@ def build_recording_layout(
         source: ColumnDataSource,
         *,
         time_field: str = "xms",
-        color: str = ZENBURN_YELLOW,
+        color: str = zenburn.YELLOW,
         line_width: float | None = None,
         line_alpha: float = 0.95,
         scatter_size: float | None = None,
         marker: str = "circle",
-        scatter_line_color: str | None = ZENBURN_INK,
+        scatter_line_color: str | None = zenburn.INK,
     ) -> ColumnDataSource:
         overlay_source = ColumnDataSource(data=_empty_like(source))
         if line_width is not None:
@@ -392,7 +373,7 @@ def build_recording_layout(
             map_plot,
             map_path_source,
             time_field="time_ms",
-            color=ZENBURN_YELLOW,
+            color=zenburn.YELLOW,
             line_width=6,
             line_alpha=0.95,
             scatter_size=None,
@@ -413,7 +394,7 @@ def build_recording_layout(
             "x",
             "y",
             source=source,
-            color=ZENBURN_CYAN,
+            color=zenburn.CYAN,
             line_width=1.5,
             legend_label="Watch speed",
         )
@@ -421,17 +402,17 @@ def build_recording_layout(
             "x",
             "gps_speed_kmh",
             source=source,
-            color=ZENBURN_GREEN_SOFT,
+            color=zenburn.GREEN_SOFT,
             line_width=2,
             line_dash="dashed",
             alpha=0.95,
             legend_label="GPS distance speed",
         )
-        _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
+        _add_overlay(plot, source, color=zenburn.YELLOW, line_width=3)
         plot.legend.location = "top_left"
         plot.legend.click_policy = "hide"
 
-        run_colors = [ZENBURN_CYAN, ZENBURN_YELLOW]
+        run_colors = [zenburn.CYAN, zenburn.YELLOW]
 
         def _add_run_bands(fig):
             for index, run in enumerate(runs):
@@ -476,8 +457,8 @@ def build_recording_layout(
         plot = _make_fig(
             f"Speed EMA  (τ = {tau_spd:.0f} s, α = {alpha_spd:.3f})", "km/h"
         )
-        plot.line("x", "y", source=source, color=ZENBURN_ORANGE, line_width=1.5)
-        _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
+        plot.line("x", "y", source=source, color=zenburn.ORANGE, line_width=1.5)
+        _add_overlay(plot, source, color=zenburn.YELLOW, line_width=3)
         _add_run_bands(plot)
         plot.add_tools(_hover([("EMA speed", "@y{0.2f} km/h")]))
         _register_plot(plot, speed_detail_plots)
@@ -493,8 +474,8 @@ def build_recording_layout(
                 f"Speed Savitzky-Golay  (window ≈ {speed_window / fs_gps:.1f} s, order 2)",
                 "km/h",
             )
-            plot.line("x", "y", source=source, color=ZENBURN_YELLOW, line_width=1.5)
-            _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
+            plot.line("x", "y", source=source, color=zenburn.YELLOW, line_width=1.5)
+            _add_overlay(plot, source, color=zenburn.YELLOW, line_width=3)
             _add_run_bands(plot)
             plot.add_tools(_hover([("SG speed", "@y{0.2f} km/h")]))
             _register_plot(plot, speed_detail_plots)
@@ -503,8 +484,8 @@ def build_recording_layout(
         gauss_spd = gaussian_filter1d(spd, sigma=sigma_spd)
         source = _make_source(times, y=gauss_spd.tolist())
         plot = _make_fig("Speed Gaussian  (σ ≈ 2.0 s)", "km/h")
-        plot.line("x", "y", source=source, color=ZENBURN_GREEN, line_width=1.5)
-        _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
+        plot.line("x", "y", source=source, color=zenburn.GREEN, line_width=1.5)
+        _add_overlay(plot, source, color=zenburn.YELLOW, line_width=3)
         _add_run_bands(plot)
         plot.add_tools(_hover([("Gauss speed", "@y{0.2f} km/h")]))
         _register_plot(plot, speed_detail_plots)
@@ -514,9 +495,9 @@ def build_recording_layout(
         bpms = [heart_rate.bpm for heart_rate in recording.heart_rates]
         source = _make_source(times, y=bpms)
         plot = _make_fig("Heart Rate", "bpm")
-        plot.line("x", "y", source=source, color=ZENBURN_RED, line_width=1.5)
-        plot.scatter("x", "y", source=source, color=ZENBURN_RED, size=5)
-        _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3, scatter_size=7)
+        plot.line("x", "y", source=source, color=zenburn.RED, line_width=1.5)
+        plot.scatter("x", "y", source=source, color=zenburn.RED, size=5)
+        _add_overlay(plot, source, color=zenburn.YELLOW, line_width=3, scatter_size=7)
         plot.add_tools(_hover([("bpm", "@y{0.0f}")]))
         _register_plot(plot, heart_main_plots)
 
@@ -538,9 +519,9 @@ def build_recording_layout(
         source = _make_source(times, y=mags.tolist())
         plot = _make_fig("Acceleration Magnitude |a|", "g")
         plot.line(
-            "x", "y", source=source, color=ZENBURN_MAGENTA, line_width=0.75, alpha=0.9
+            "x", "y", source=source, color=zenburn.MAGENTA, line_width=0.75, alpha=0.9
         )
-        _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=2.5)
+        _add_overlay(plot, source, color=zenburn.YELLOW, line_width=2.5)
         if len(pump_idx):
             pump_times = [times[index] for index in pump_idx]
             pump_mags = [float(mags[index]) for index in pump_idx]
@@ -549,7 +530,7 @@ def build_recording_layout(
                 "x",
                 "y",
                 source=pump_source,
-                color=ZENBURN_RED_SOFT,
+                color=zenburn.RED_SOFT,
                 size=8,
                 marker="circle",
                 legend_label="pump",
@@ -558,7 +539,7 @@ def build_recording_layout(
             _add_overlay(
                 plot,
                 pump_source,
-                color=ZENBURN_YELLOW,
+                color=zenburn.YELLOW,
                 line_width=None,
                 scatter_size=10,
             )
@@ -578,7 +559,7 @@ def build_recording_layout(
                 "x",
                 "y",
                 source=pump_count_selected_source,
-                color=ZENBURN_CYAN,
+                color=zenburn.CYAN,
                 line_width=2,
                 mode="after",
             )
@@ -603,7 +584,7 @@ def build_recording_layout(
                 "x",
                 "y",
                 source=pump_cadence_selected_source,
-                color=ZENBURN_MAGENTA,
+                color=zenburn.MAGENTA,
                 line_width=1.5,
             )
             plot.add_tools(_hover([("cadence", "@y{0.1f} p/min")]))
@@ -648,13 +629,13 @@ def build_recording_layout(
     if not time_plots and map_plot is None:
         layout_items.append(
             Div(
-                text=f'<p style="margin:0;color:{ZENBURN_MUTED};">No plottable data found.</p>'
+                text=f'<p style="margin:0;color:{zenburn.MUTED};">No plottable data found.</p>'
             )
         )
         return column(layout_items, sizing_mode="stretch_width"), summary
 
     crosshair = CrosshairTool(
-        dimensions="height", line_color=ZENBURN_YELLOW, line_width=1.2, line_alpha=0.9
+        dimensions="height", line_color=zenburn.YELLOW, line_width=1.2, line_alpha=0.9
     )
     for plot in time_plots:
         plot.add_tools(crosshair)
@@ -855,18 +836,18 @@ def _make_summary_div(
 ) -> Div:
     items = _summary_items(recording, summary, resolved_location=resolved_location)
     headers = "".join(
-        f'<th style="padding:6px 8px;border-bottom:1px solid {ZENBURN_BORDER};color:{ZENBURN_MUTED};font-size:0.72rem;letter-spacing:0.03em;text-transform:uppercase;text-align:left;">{escape(label)}</th>'
+        f'<th style="padding:6px 8px;border-bottom:1px solid {zenburn.BORDER};color:{zenburn.MUTED};font-size:0.72rem;letter-spacing:0.03em;text-transform:uppercase;text-align:left;">{escape(label)}</th>'
         for label, _ in items
     )
     values = "".join(
-        f'<td style="padding:8px;color:{ZENBURN_FG};font-size:0.9rem;font-weight:600;word-break:break-word;">{escape(value)}</td>'
+        f'<td style="padding:8px;color:{zenburn.FG};font-size:0.9rem;font-weight:600;word-break:break-word;">{escape(value)}</td>'
         for _, value in items
     )
     return Div(text=f"""
         <section style="margin:0 0 12px;">
-          <h2 style="margin:0 0 8px;color:{ZENBURN_YELLOW};font-size:0.95rem;line-height:1.2;">Rough Data</h2>
+          <h2 style="margin:0 0 8px;color:{zenburn.YELLOW};font-size:0.95rem;line-height:1.2;">Rough Data</h2>
           <div style="overflow-x:auto;">
-            <table style="width:100%;border-collapse:collapse;table-layout:fixed;background:{ZENBURN_SURFACE_ALT};border:1px solid {ZENBURN_BORDER};">
+            <table style="width:100%;border-collapse:collapse;table-layout:fixed;background:{zenburn.SURFACE_ALT};border:1px solid {zenburn.BORDER};">
               <thead><tr>{headers}</tr></thead>
               <tbody><tr>{values}</tr></tbody>
             </table>
@@ -886,7 +867,7 @@ def _make_plot_section(
         Div(
             text=(
                 f'<section style="margin:12px 0 8px;">'
-                f'<h2 style="margin:0;color:{ZENBURN_YELLOW};font-size:1rem;">{escape(section_title)}</h2>'
+                f'<h2 style="margin:0;color:{zenburn.YELLOW};font-size:1rem;">{escape(section_title)}</h2>'
                 f"</section>"
             )
         ),
@@ -1001,7 +982,7 @@ def _make_run_stats_layout(
         Div(
             text=(
                 '<section style="margin:0 0 6px;">'
-                f'<h3 style="margin:0;color:{ZENBURN_MUTED};font-size:0.8rem;letter-spacing:0.03em;text-transform:uppercase;">'
+                f'<h3 style="margin:0;color:{zenburn.MUTED};font-size:0.8rem;letter-spacing:0.03em;text-transform:uppercase;">'
                 "Run Statistics · click a run row to focus every chart on that segment, or Total to restore the full track"
                 "</h3>"
                 "</section>"
@@ -1237,21 +1218,21 @@ def _make_track_map(locations: Sequence[Location]):
         "x",
         "y",
         source=path_source,
-        color=ZENBURN_CYAN,
+        color=zenburn.CYAN,
         line_width=4,
         alpha=0.9,
         legend_label="track",
     )
     hover_points = plot.scatter(
-        "x", "y", source=path_source, size=4, color=ZENBURN_FG, alpha=0.2
+        "x", "y", source=path_source, size=4, color=zenburn.FG, alpha=0.2
     )
     selected_point = plot.scatter(
         "x",
         "y",
         source=indicator_source,
         size=18,
-        color=ZENBURN_YELLOW,
-        line_color=ZENBURN_INK,
+        color=zenburn.YELLOW,
+        line_color=zenburn.INK,
         line_width=2,
     )
 
@@ -1259,7 +1240,7 @@ def _make_track_map(locations: Sequence[Location]):
         [xs[0]],
         [ys[0]],
         size=12,
-        color=ZENBURN_GREEN,
+        color=zenburn.GREEN,
         marker="circle",
         legend_label="start",
     )
@@ -1267,7 +1248,7 @@ def _make_track_map(locations: Sequence[Location]):
         [xs[-1]],
         [ys[-1]],
         size=12,
-        color=ZENBURN_RED,
+        color=zenburn.RED,
         marker="diamond",
         legend_label="finish",
     )

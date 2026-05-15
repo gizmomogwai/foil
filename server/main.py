@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from email import policy
-from email.parser import BytesParser
 from html import escape
 from http import HTTPStatus
 import json
@@ -14,6 +12,8 @@ from socketserver import ThreadingMixIn
 from typing import Callable
 from urllib.parse import quote, unquote
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+
+from bottle import Bottle, HTTPResponse, request, template
 
 try:
     from . import geocoding, gpx, plotting
@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - allows `python server/main.py`
     from plotting import default_html_output_path, write_recording_html
 
 LOGGER = logging.getLogger("foil_server")
+VIEWS_DIR = Path(__file__).with_name("views")
 
 COMMON_STYLE = """<style>
 :root{
@@ -83,337 +84,189 @@ class AppState:
     error_reports_dir: Path
 
 
-@dataclass(slots=True, frozen=True)
-class HttpResponse:
-    status: str
-    headers: list[tuple[str, str]]
-    body: bytes
-
-
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
 
-class FoilApp:
-    def __init__(self, state: AppState):
-        self.state = state
+def create_app(state: AppState) -> Bottle:
+    app = Bottle()
 
-    def __call__(self, environ, start_response):
-        response = self._route(environ)
-        start_response(response.status, response.headers)
-        return [response.body]
-
-    def _route(self, environ) -> HttpResponse:
-        method = environ.get("REQUEST_METHOD", "GET").upper()
-        path = environ.get("PATH_INFO", "/")
-
-        if method == "GET" and path == "/":
-            return _html_response(
-                render_index(
-                    recordings=list_files(self.state.uploads_dir),
-                    error_reports=list_error_reports(self.state.error_reports_dir),
-                )
+    @app.get("/")
+    def index() -> HTTPResponse:
+        return html_response(
+            render_template(
+                "index.tpl",
+                common_style=COMMON_STYLE,
+                recordings=list_files(state.uploads_dir),
+                error_reports=list_error_reports(state.error_reports_dir),
+                quote=quote,
+                render_delete_form=render_delete_form,
             )
+        )
 
-        if method == "POST" and path == "/upload":
-            return self._save_upload(
-                environ=environ,
-                destination_dir=self.state.uploads_dir,
-                fallback_name="upload.gpx.gz",
-                invalid_message="Only <timestamp>.gpx.gz files accepted",
-                upload_label="recording",
-                is_valid_name=is_recording_file_name,
-            )
+    @app.post("/upload")
+    def upload_recording() -> HTTPResponse:
+        return save_upload(
+            destination_dir=state.uploads_dir,
+            fallback_name="upload.gpx.gz",
+            invalid_message="Only <timestamp>.gpx.gz files accepted",
+            upload_label="recording",
+            is_valid_name=is_recording_file_name,
+        )
 
-        if method == "POST" and path == "/upload/error-report":
-            return self._save_upload(
-                environ=environ,
-                destination_dir=self.state.error_reports_dir,
-                fallback_name="1970-01-01T00:00:00-error.txt",
-                invalid_message="Only timestamp-leading or legacy Foil error report .txt files accepted",
-                upload_label="error report",
-                is_valid_name=is_error_report_file_name,
-            )
+    @app.post("/upload/error-report")
+    def upload_error_report() -> HTTPResponse:
+        return save_upload(
+            destination_dir=state.error_reports_dir,
+            fallback_name="1970-01-01T00:00:00-error.txt",
+            invalid_message="Only timestamp-leading or legacy Foil error report .txt files accepted",
+            upload_label="error report",
+            is_valid_name=is_error_report_file_name,
+        )
 
-        if method == "POST" and path.startswith("/delete/error-report/"):
-            return self._delete_error_report(path.removeprefix("/delete/error-report/"))
+    @app.post("/delete/error-report/<raw_name:path>")
+    def delete_error_report(raw_name: str) -> HTTPResponse:
+        resolved = resolve_error_report_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        if method == "POST" and path.startswith("/delete/cache/"):
-            return self._delete_recording_cache(path.removeprefix("/delete/cache/"))
+        _, path = resolved
+        try:
+            path.unlink()
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
 
-        if method == "POST" and path.startswith("/delete/"):
-            return self._delete_recording(path.removeprefix("/delete/"))
+        return redirect_home()
 
-        if method == "GET" and path.startswith("/files/"):
-            return self._recording_html(path.removeprefix("/files/"))
+    @app.post("/delete/cache/<raw_name:path>")
+    def delete_recording_cache(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        if method == "GET" and path.startswith("/errors/"):
-            return self._error_report_html(path.removeprefix("/errors/"))
+        _, path = resolved
+        try:
+            delete_recording_cache_files(path)
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
 
-        if method == "GET" and path.startswith("/download/error-report/"):
-            return self._download_error_report(path.removeprefix("/download/error-report/"))
+        return redirect_home()
 
-        if method == "GET" and path.startswith("/download/"):
-            return self._download_file(path.removeprefix("/download/"))
+    @app.post("/delete/<raw_name:path>")
+    def delete_recording(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        if method == "GET" and path.startswith("/api/data/"):
-            return self._recording_json(path.removeprefix("/api/data/"))
+        _, path = resolved
+        try:
+            path.unlink()
+            delete_recording_cache_files(path)
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
 
-        return _text_response(HTTPStatus.NOT_FOUND, "Not found")
+        return redirect_home()
 
-    def _recording_html(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_recording_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+    @app.get("/files/<raw_name:path>")
+    def recording_html(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        source_path = self.state.uploads_dir / safe_name
-        if not source_path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
+        _, source_path = resolved
         html_path = default_html_output_path(source_path)
         if (
-            _is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__), Path(geocoding.__file__))
-            or _recording_html_cache_is_outdated(html_path)
+            is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__), Path(geocoding.__file__))
+            or recording_html_cache_is_outdated(html_path)
             or geocoding.location_cache_requires_refresh(source_path, html_path)
         ):
             try:
                 write_recording_html(source_path, output_path=html_path, title=source_path.name)
             except (OSError, ValueError) as exc:
-                return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Render error: {exc}")
+                return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Render error: {exc}")
 
-        return _html_response(html_path.read_text(encoding="utf-8"))
+        try:
+            return html_response(html_path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
 
-    def _download_file(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_recording_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+    @app.get("/errors/<raw_name:path>")
+    def error_report_html(raw_name: str) -> HTTPResponse:
+        resolved = resolve_error_report_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        path = self.state.uploads_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        if safe_name.endswith(".gz"):
-            content_type = "application/gzip"
-        else:
-            content_type = "application/gpx+xml"
-
-        body = path.read_bytes()
-        return HttpResponse(
-            status=_status_line(HTTPStatus.OK),
-            headers=[
-                ("Content-Type", content_type),
-                ("Content-Disposition", f'attachment; filename="{safe_name}"'),
-                ("Content-Length", str(len(body))),
-            ],
-            body=body,
-        )
-
-    def _error_report_html(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_error_report_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        path = self.state.error_reports_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
+        safe_name, path = resolved
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
 
-        return _html_response(render_error_report(safe_name, content))
+        return html_response(render_error_report(safe_name, content))
 
-    def _download_error_report(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_error_report_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+    @app.get("/download/error-report/<raw_name:path>")
+    def download_error_report(raw_name: str) -> HTTPResponse:
+        resolved = resolve_error_report_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        path = self.state.error_reports_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+        safe_name, path = resolved
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
 
-        body = path.read_bytes()
-        return HttpResponse(
-            status=_status_line(HTTPStatus.OK),
-            headers=[
-                ("Content-Type", "text/plain; charset=utf-8"),
-                ("Content-Disposition", f'attachment; filename="{safe_name}"'),
-                ("Content-Length", str(len(body))),
-            ],
+        return download_response(
+            safe_name=safe_name,
             body=body,
+            content_type="text/plain; charset=utf-8",
         )
 
-    def _recording_json(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_recording_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+    @app.get("/download/<raw_name:path>")
+    def download_recording(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
 
-        path = self.state.uploads_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
+        safe_name, path = resolved
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
 
+        return download_response(
+            safe_name=safe_name,
+            body=body,
+            content_type="application/gzip" if safe_name.endswith(".gz") else "application/gpx+xml",
+        )
+
+    @app.get("/api/data/<raw_name:path>")
+    def recording_json(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        _, path = resolved
         try:
             recording = load_recording(path)
         except (OSError, ValueError) as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Parse error: {exc}")
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Parse error: {exc}")
 
-        body = json.dumps(recording.to_json(), separators=(",", ":")).encode("utf-8")
-        return HttpResponse(
-            status=_status_line(HTTPStatus.OK),
-            headers=[
-                ("Content-Type", "application/json; charset=utf-8"),
-                ("Content-Length", str(len(body))),
-            ],
-            body=body,
-        )
+        return json_response(recording.to_json())
 
-    def _delete_recording(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_recording_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        path = self.state.uploads_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        try:
-            path.unlink()
-            _delete_recording_cache_files(path)
-        except OSError as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
-
-        return _redirect_home()
-
-    def _delete_recording_cache(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_recording_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        path = self.state.uploads_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        try:
-            _delete_recording_cache_files(path)
-        except OSError as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
-
-        return _redirect_home()
-
-    def _delete_error_report(self, raw_name: str) -> HttpResponse:
-        safe_name = _sanitize_error_report_name(raw_name)
-        if safe_name is None:
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        path = self.state.error_reports_dir / safe_name
-        if not path.exists():
-            return _text_response(HTTPStatus.NOT_FOUND, "File not found")
-
-        try:
-            path.unlink()
-        except OSError as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
-
-        return _redirect_home()
-
-    def _save_upload(
-        self,
-        *,
-        environ,
-        destination_dir: Path,
-        fallback_name: str,
-        invalid_message: str,
-        upload_label: str,
-        is_valid_name: Callable[[str], bool],
-    ) -> HttpResponse:
-        try:
-            raw_name, body = _read_upload(environ)
-        except ValueError as exc:
-            return _text_response(HTTPStatus.BAD_REQUEST, str(exc))
-
-        safe_name = Path(raw_name or fallback_name).name or fallback_name
-        if not is_valid_name(safe_name):
-            return _text_response(HTTPStatus.BAD_REQUEST, invalid_message)
-
-        destination = destination_dir / safe_name
-        try:
-            destination.write_bytes(body)
-        except OSError as exc:
-            return _text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Write failed: {exc}")
-
-        LOGGER.info("Uploaded %s %s (%s bytes)", upload_label, safe_name, len(body))
-        return HttpResponse(
-            status=_status_line(HTTPStatus.SEE_OTHER),
-            headers=[("Location", "/"), ("Content-Length", "0")],
-            body=b"",
-        )
+    return app
+def render_error_report(file_name: str, content: str) -> str:
+    return render_template(
+        "error_report.tpl",
+        common_style=COMMON_STYLE,
+        file_name=file_name,
+        content=content,
+        download_url=f"/download/error-report/{quote(file_name)}",
+    )
 
 
-def render_index(*, recordings: list[str], error_reports: list[str]) -> str:
-    if recordings:
-        recording_rows = "\n".join(
-            f"""<tr>
-  <td><a href="/files/{quote(file_name)}">{escape(file_name)}</a></td>
-  <td><a class="btn" href="/files/{quote(file_name)}">View</a></td>
-  <td><a class="btn secondary" href="/download/{quote(file_name)}">Download</a></td>
-  <td>{render_delete_form(f"/delete/{quote(file_name)}", confirm_message=f"Delete recording {file_name}?")}</td>
-</tr>"""
-            for file_name in recordings
-        )
-    else:
-        recording_rows = '<tr><td colspan="4" class="empty">No recordings yet. Upload one below.</td></tr>'
-
-    if error_reports:
-        error_rows = "\n".join(
-            f"""<tr>
-  <td><a href="/errors/{quote(file_name)}">{escape(file_name)}</a></td>
-  <td><a class="btn" href="/errors/{quote(file_name)}">View</a></td>
-  <td><a class="btn secondary" href="/download/error-report/{quote(file_name)}">Download</a></td>
-  <td>{render_delete_form(f"/delete/error-report/{quote(file_name)}")}</td>
-</tr>"""
-            for file_name in error_reports
-        )
-    else:
-        error_rows = '<tr><td colspan="4" class="empty">No error reports yet.</td></tr>'
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Foil Recordings</title>
-{COMMON_STYLE}
-</head>
-<body data-theme="zenburn">
-<h1>🏃 Foil Recordings</h1>
-<h2>Recordings</h2>
-<table>
-<thead><tr><th>File</th><th></th><th></th><th></th></tr></thead>
-<tbody>{recording_rows}</tbody>
-</table>
-
-<h2>Error reports</h2>
-<table>
-<thead><tr><th>File</th><th></th><th></th><th></th></tr></thead>
-<tbody>{error_rows}</tbody>
-</table>
-
-<h2>Upload a recording</h2>
-<form method="post" action="/upload" enctype="multipart/form-data">
-  <input type="file" name="file" accept=".gpx.gz" required>
-  <button type="submit">Upload</button>
-</form>
-<p class="note">Accepted filenames: <code>2026-05-11T10:00:05.gpx.gz</code>.</p>
-
-<h2>Upload an error report</h2>
-<form method="post" action="/upload/error-report" enctype="multipart/form-data">
-  <input type="file" name="file" accept=".txt,text/plain" required>
-  <button type="submit">Upload</button>
-</form>
-<p class="note">Accepted filenames: <code>2026-05-06T08:21:35-error.txt</code> (legacy <code>Foil-error-2026-05-06T08:21:35.txt</code> still accepted). Error reports are stored separately from recordings.</p>
-</body>
-</html>"""
+def render_template(template_name: str, **kwargs) -> str:
+    return template(template_name, template_lookup=[str(VIEWS_DIR)], **kwargs)
 
 
 def render_delete_form(action: str, confirm_message: str | None = None) -> str:
@@ -424,24 +277,64 @@ def render_delete_form(action: str, confirm_message: str | None = None) -> str:
     return f'<form method="post" action="{action}"{onsubmit}><button type="submit" class="danger">Delete</button></form>'
 
 
-def render_error_report(file_name: str, content: str) -> str:
-    safe_name = escape(file_name)
-    safe_content = escape(content)
-    download_url = f"/download/error-report/{quote(file_name)}"
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{safe_name}</title>
-{COMMON_STYLE}
-</head>
-<body data-theme="zenburn">
-<h1>{safe_name}</h1>
-<p><a class="btn secondary" href="/">Back</a> <a class="btn" href="{download_url}">Download</a></p>
-<pre>{safe_content}</pre>
-</body>
-</html>"""
+def save_upload(
+    *,
+    destination_dir: Path,
+    fallback_name: str,
+    invalid_message: str,
+    upload_label: str,
+    is_valid_name: Callable[[str], bool],
+) -> HTTPResponse:
+    content_type = request.environ.get("CONTENT_TYPE", "")
+    if not content_type.startswith("multipart/form-data"):
+        return text_response(HTTPStatus.BAD_REQUEST, "Expected multipart/form-data")
+
+    upload = request.files.get("file")
+    if upload is None:
+        return text_response(HTTPStatus.BAD_REQUEST, "No file field found")
+
+    raw_name = getattr(upload, "raw_filename", None) or upload.filename
+    safe_name = Path(raw_name or fallback_name).name or fallback_name
+    if not is_valid_name(safe_name):
+        return text_response(HTTPStatus.BAD_REQUEST, invalid_message)
+
+    try:
+        body = upload.file.read()
+    except OSError as exc:
+        return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+
+    destination = destination_dir / safe_name
+    try:
+        destination.write_bytes(body)
+    except OSError as exc:
+        return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Write failed: {exc}")
+
+    LOGGER.info("Uploaded %s %s (%s bytes)", upload_label, safe_name, len(body))
+    return redirect_home()
+
+
+def resolve_recording_path(state: AppState, raw_name: str) -> tuple[str, Path] | None:
+    return resolve_existing_path(raw_name, state.uploads_dir, is_recording_file_name)
+
+
+def resolve_error_report_path(state: AppState, raw_name: str) -> tuple[str, Path] | None:
+    return resolve_existing_path(raw_name, state.error_reports_dir, is_error_report_file_name)
+
+
+def resolve_existing_path(
+    raw_name: str,
+    directory: Path,
+    is_valid_name: Callable[[str], bool],
+) -> tuple[str, Path] | None:
+    safe_name = sanitize_name(raw_name, is_valid_name)
+    if safe_name is None:
+        return None
+
+    path = directory / safe_name
+    if not path.exists():
+        return None
+
+    return safe_name, path
 
 
 def list_files(directory: Path) -> list[str]:
@@ -496,43 +389,7 @@ def is_iso_file_timestamp(value: str) -> bool:
     return True
 
 
-def _read_upload(environ) -> tuple[str | None, bytes]:
-    content_type = environ.get("CONTENT_TYPE", "")
-    if not content_type.startswith("multipart/form-data"):
-        raise ValueError("Expected multipart/form-data")
-
-    try:
-        content_length = int(environ.get("CONTENT_LENGTH") or "0")
-    except ValueError as exc:
-        raise ValueError("Invalid Content-Length") from exc
-
-    body = environ["wsgi.input"].read(content_length)
-    message = BytesParser(policy=policy.default).parsebytes(
-        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
-    )
-    if not message.is_multipart():
-        raise ValueError("No file field found")
-
-    for part in message.iter_parts():
-        if part.get_content_disposition() != "form-data":
-            continue
-        if part.get_param("name", header="content-disposition") != "file":
-            continue
-        payload = part.get_payload(decode=True)
-        return (part.get_filename(), payload or b"")
-
-    raise ValueError("No file field found")
-
-
-def _sanitize_recording_name(raw_name: str) -> str | None:
-    return _sanitize_name(raw_name, is_recording_file_name)
-
-
-def _sanitize_error_report_name(raw_name: str) -> str | None:
-    return _sanitize_name(raw_name, is_error_report_file_name)
-
-
-def _sanitize_name(raw_name: str, is_valid_name: Callable[[str], bool]) -> str | None:
+def sanitize_name(raw_name: str, is_valid_name: Callable[[str], bool]) -> str | None:
     name = unquote(raw_name)
     if not name or "/" in name or "\\" in name or name in {".", ".."}:
         return None
@@ -543,14 +400,14 @@ def _sanitize_name(raw_name: str, is_valid_name: Callable[[str], bool]) -> str |
     return name
 
 
-def _is_stale(output_path: Path, *inputs: Path) -> bool:
+def is_stale(output_path: Path, *inputs: Path) -> bool:
     if not output_path.exists():
         return True
     output_mtime = output_path.stat().st_mtime
     return any(path.exists() and path.stat().st_mtime > output_mtime for path in inputs)
 
 
-def _recording_html_cache_is_outdated(output_path: Path) -> bool:
+def recording_html_cache_is_outdated(output_path: Path) -> bool:
     if not output_path.exists():
         return True
 
@@ -563,52 +420,59 @@ def _recording_html_cache_is_outdated(output_path: Path) -> bool:
     return plotting.RECORDING_HTML_VERSION_MARKER not in head
 
 
-def _recording_cache_paths(source_path: Path) -> tuple[Path, ...]:
+def recording_cache_paths(source_path: Path) -> tuple[Path, ...]:
     return (
         default_html_output_path(source_path),
         geocoding.default_location_cache_path(source_path),
     )
 
 
-def _delete_recording_cache_files(source_path: Path) -> None:
-    for cache_path in _recording_cache_paths(source_path):
+def delete_recording_cache_files(source_path: Path) -> None:
+    for cache_path in recording_cache_paths(source_path):
         if cache_path.exists():
             cache_path.unlink()
 
 
-def _status_line(status: HTTPStatus) -> str:
-    return f"{status.value} {status.phrase}"
-
-
-def _text_response(status: HTTPStatus, text: str) -> HttpResponse:
-    body = text.encode("utf-8")
-    return HttpResponse(
-        status=_status_line(status),
-        headers=[
-            ("Content-Type", "text/plain; charset=utf-8"),
-            ("Content-Length", str(len(body))),
-        ],
-        body=body,
+def text_response(status: HTTPStatus, text: str) -> HTTPResponse:
+    return HTTPResponse(
+        body=text,
+        status=status.value,
+        headers={"Content-Type": "text/plain; charset=utf-8"},
     )
 
 
-def _html_response(html: str) -> HttpResponse:
-    body = html.encode("utf-8")
-    return HttpResponse(
-        status=_status_line(HTTPStatus.OK),
-        headers=[
-            ("Content-Type", "text/html; charset=utf-8"),
-            ("Content-Length", str(len(body))),
-        ],
-        body=body,
+def html_response(html: str) -> HTTPResponse:
+    return HTTPResponse(
+        body=html,
+        status=HTTPStatus.OK.value,
+        headers={"Content-Type": "text/html; charset=utf-8"},
     )
 
 
-def _redirect_home() -> HttpResponse:
-    return HttpResponse(
-        status=_status_line(HTTPStatus.SEE_OTHER),
-        headers=[("Location", "/"), ("Content-Length", "0")],
-        body=b"",
+def json_response(payload: dict[str, object]) -> HTTPResponse:
+    return HTTPResponse(
+        body=json.dumps(payload, separators=(",", ":")),
+        status=HTTPStatus.OK.value,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+    )
+
+
+def download_response(*, safe_name: str, body: bytes, content_type: str) -> HTTPResponse:
+    return HTTPResponse(
+        body=body,
+        status=HTTPStatus.OK.value,
+        headers={
+            "Content-Type": content_type,
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+        },
+    )
+
+
+def redirect_home() -> HTTPResponse:
+    return HTTPResponse(
+        body="",
+        status=HTTPStatus.SEE_OTHER.value,
+        headers={"Location": "/"},
     )
 
 
@@ -635,7 +499,7 @@ def main() -> int:
     LOGGER.info("Uploads directory: %s", state.uploads_dir)
     LOGGER.info("Error reports directory: %s", state.error_reports_dir)
 
-    app = FoilApp(state)
+    app = create_app(state)
     with make_server(
         "0.0.0.0",
         args.port,

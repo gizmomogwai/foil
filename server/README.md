@@ -1,6 +1,6 @@
 # foil-server
 
-A small Python server that stores Foil `.gpx.gz` recordings, accepts Foil error reports, and renders the same Bokeh HTML pages as `scripts/plot_gpx.py`.
+A small Bottle-based Python server that stores Foil `.gpx.gz` recordings, accepts Foil error reports, and renders the same Bokeh HTML pages as `scripts/plot_gpx.py`.
 
 ## Features
 

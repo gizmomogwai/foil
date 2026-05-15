@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from server.geocoding import ResolvedTrackLocation, default_location_cache_path
 from server.gpx import TrackCenter
-from server.main import AppState, FoilApp
+from server.main import AppState, create_app
 
 SAMPLE_GPX_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Foil"
@@ -91,7 +91,7 @@ class FoilAppTests(unittest.TestCase):
         self.error_reports_dir = self.uploads_dir / "error-reports"
         self.uploads_dir.mkdir(parents=True)
         self.error_reports_dir.mkdir()
-        self.app = FoilApp(AppState(uploads_dir=self.uploads_dir, error_reports_dir=self.error_reports_dir))
+        self.app = create_app(AppState(uploads_dir=self.uploads_dir, error_reports_dir=self.error_reports_dir))
 
     def tearDown(self):
         self.tempdir.cleanup()

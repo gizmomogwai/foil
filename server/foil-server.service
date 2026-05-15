@@ -7,7 +7,8 @@ Type=simple
 User=foil
 Group=foil
 WorkingDirectory=/opt/foil/server
-ExecStart=/opt/foil/server/.venv/bin/python /opt/foil/server/main.py --uploads-dir /opt/foil/uploads --port 8080
+Environment=PYTHONPATH=/opt/foil
+ExecStart=/opt/foil/server/.venv/bin/python -m server.main --uploads-dir /opt/foil/uploads --port 8080
 Restart=on-failure
 RestartSec=5
 # Harden the service

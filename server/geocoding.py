@@ -11,10 +11,7 @@ from typing import Callable
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-try:
-    from .gpx import Recording, TrackCenter, average_location_center, load_recording
-except ImportError:  # pragma: no cover - allows `python server/main.py`
-    from gpx import Recording, TrackCenter, average_location_center, load_recording
+from .gpx import Recording, TrackCenter, average_location_center, load_recording
 
 LOGGER = logging.getLogger("foil_server.geocoding")
 
@@ -57,9 +54,15 @@ class LocationLookupService:
         enabled: bool | None = None,
         timeout_s: float = DEFAULT_TIMEOUT_S,
     ):
-        self.overpass_url = overpass_url or os.environ.get("FOIL_OVERPASS_URL", DEFAULT_OVERPASS_URL)
-        self.nominatim_url = nominatim_url or os.environ.get("FOIL_NOMINATIM_URL", DEFAULT_NOMINATIM_URL)
-        self.user_agent = user_agent or os.environ.get("FOIL_GEOCODING_USER_AGENT", DEFAULT_USER_AGENT)
+        self.overpass_url = overpass_url or os.environ.get(
+            "FOIL_OVERPASS_URL", DEFAULT_OVERPASS_URL
+        )
+        self.nominatim_url = nominatim_url or os.environ.get(
+            "FOIL_NOMINATIM_URL", DEFAULT_NOMINATIM_URL
+        )
+        self.user_agent = user_agent or os.environ.get(
+            "FOIL_GEOCODING_USER_AGENT", DEFAULT_USER_AGENT
+        )
         self.fetcher = fetcher or _default_fetch
         self.enabled = location_lookup_enabled() if enabled is None else enabled
         self.timeout_s = timeout_s
@@ -84,7 +87,9 @@ class LocationLookupService:
         return headers
 
     def _fetch_json(self, request: Request) -> object:
-        LOGGER.info("Location lookup request: %s %s", request.get_method(), request.full_url)
+        LOGGER.info(
+            "Location lookup request: %s %s", request.get_method(), request.full_url
+        )
         if request.data:
             LOGGER.info("Location lookup replay: %s", _request_log_url(request))
         payload = self.fetcher(request, self.timeout_s)
@@ -135,7 +140,9 @@ out center tags;
                 continue
 
             feature_lat, feature_lon = coordinates
-            distance_m = _haversine_distance_m(center.lat, center.lon, feature_lat, feature_lon)
+            distance_m = _haversine_distance_m(
+                center.lat, center.lon, feature_lat, feature_lon
+            )
             rank = _feature_rank(feature_kind)
             candidates.append((rank, distance_m, name, feature_kind))
 
@@ -143,7 +150,9 @@ out center tags;
             return None
 
         _, _, name, kind = min(candidates)
-        return ResolvedTrackLocation(label=name, provider="overpass", kind=kind, center=center)
+        return ResolvedTrackLocation(
+            label=name, provider="overpass", kind=kind, center=center
+        )
 
     def _reverse_geocode(self, center: TrackCenter) -> ResolvedTrackLocation | None:
         params = urlencode(
@@ -168,7 +177,9 @@ out center tags;
         if label is None:
             return None
 
-        return ResolvedTrackLocation(label=label, provider="nominatim", kind="locality", center=center)
+        return ResolvedTrackLocation(
+            label=label, provider="nominatim", kind="locality", center=center
+        )
 
 
 def location_lookup_enabled() -> bool:
@@ -251,7 +262,9 @@ def resolve_recording_location(
             cached_location = _location_from_cache(cache_entry)
             if cached_location is not None:
                 return cached_location
-        elif cache_entry.get("status") == "failed" and not _failure_cache_expired(cache_entry, current_time):
+        elif cache_entry.get("status") == "failed" and not _failure_cache_expired(
+            cache_entry, current_time
+        ):
             return None
 
     try:
@@ -333,7 +346,9 @@ def _write_cache_entry(cache_path: Path, payload: dict[str, object]) -> None:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = cache_path.with_name(f"{cache_path.name}.tmp")
     try:
-        temp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        temp_path.write_text(
+            json.dumps(payload, separators=(",", ":")), encoding="utf-8"
+        )
         temp_path.replace(cache_path)
     except OSError as exc:
         LOGGER.warning("Could not write location cache %s: %s", cache_path, exc)
@@ -359,7 +374,9 @@ def _cache_matches_center(cache_entry: dict[str, object], center: TrackCenter) -
     )
 
 
-def _failure_cache_expired(cache_entry: dict[str, object], current_time: datetime) -> bool:
+def _failure_cache_expired(
+    cache_entry: dict[str, object], current_time: datetime
+) -> bool:
     checked_at = cache_entry.get("checked_at")
     if not isinstance(checked_at, str):
         return True
@@ -375,12 +392,19 @@ def _failure_cache_expired(cache_entry: dict[str, object], current_time: datetim
     return current_time - checked_at_dt >= FAILURE_RETRY_AFTER
 
 
-def _location_from_cache(cache_entry: dict[str, object]) -> ResolvedTrackLocation | None:
+def _location_from_cache(
+    cache_entry: dict[str, object],
+) -> ResolvedTrackLocation | None:
     label = _clean_label(cache_entry.get("label"))
     provider = _clean_label(cache_entry.get("provider"))
     kind = _clean_label(cache_entry.get("kind"))
     center_payload = cache_entry.get("center")
-    if label is None or provider is None or kind is None or not isinstance(center_payload, dict):
+    if (
+        label is None
+        or provider is None
+        or kind is None
+        or not isinstance(center_payload, dict)
+    ):
         return None
 
     lat = center_payload.get("lat")
@@ -396,7 +420,9 @@ def _location_from_cache(cache_entry: dict[str, object]) -> ResolvedTrackLocatio
     )
 
 
-def _extract_overpass_coordinates(element: dict[str, object]) -> tuple[float, float] | None:
+def _extract_overpass_coordinates(
+    element: dict[str, object],
+) -> tuple[float, float] | None:
     lat = element.get("lat")
     lon = element.get("lon")
     if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):

@@ -45,9 +45,15 @@ class ParseXmlTests(unittest.TestCase):
         self.assertEqual(len(recording.locations), 2)
         self.assertEqual(len(recording.heart_rates), 2)
         self.assertEqual(recording.heart_rates[0].bpm, 124.0)
-        self.assertEqual(recording.heart_rates[0].time, datetime.fromisoformat("2026-05-11T10:00:04.500+00:00"))
+        self.assertEqual(
+            recording.heart_rates[0].time,
+            datetime.fromisoformat("2026-05-11T10:00:04.500+00:00"),
+        )
         self.assertEqual(recording.heart_rates[1].bpm, 125.0)
-        self.assertEqual(recording.heart_rates[1].time, datetime.fromisoformat("2026-05-11T10:00:06+00:00"))
+        self.assertEqual(
+            recording.heart_rates[1].time,
+            datetime.fromisoformat("2026-05-11T10:00:06+00:00"),
+        )
         self.assertEqual(len(recording.accelerations), 1)
 
     def test_metadata_only_accelerations_are_supported(self):

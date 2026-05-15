@@ -74,7 +74,9 @@ class Recording:
         return {
             "locations": [location.to_json() for location in self.locations],
             "heart_rates": [heart_rate.to_json() for heart_rate in self.heart_rates],
-            "accelerations": [acceleration.to_json() for acceleration in self.accelerations],
+            "accelerations": [
+                acceleration.to_json() for acceleration in self.accelerations
+            ],
             "rms_times_ms": self.rms_times_ms,
             "rms_values": self.rms_values,
         }
@@ -112,7 +114,9 @@ def parse_xml_bytes(xml_bytes: bytes) -> Recording:
     accelerations: list[Acceleration] = []
 
     for trkpt in root.findall(".//gpx:trkseg/gpx:trkpt", NS):
-        track_time = _parse_iso(_required_text(trkpt.findtext("gpx:time", namespaces=NS), "trkpt time"))
+        track_time = _parse_iso(
+            _required_text(trkpt.findtext("gpx:time", namespaces=NS), "trkpt time")
+        )
         lat = _required_float(trkpt.get("lat"), "trkpt lat")
         lon = _required_float(trkpt.get("lon"), "trkpt lon")
 
@@ -120,8 +124,16 @@ def parse_xml_bytes(xml_bytes: bytes) -> Recording:
         ele = float(ele_text) if ele_text is not None else None
 
         samples_el = trkpt.find(".//foil:samples", NS)
-        speed_ms = _float_or_default(samples_el.get("speedMetersPerSecond"), 0.0) if samples_el is not None else 0.0
-        hacc = _float_or_default(samples_el.get("horizontalAccuracyMeters"), -1.0) if samples_el is not None else -1.0
+        speed_ms = (
+            _float_or_default(samples_el.get("speedMetersPerSecond"), 0.0)
+            if samples_el is not None
+            else 0.0
+        )
+        hacc = (
+            _float_or_default(samples_el.get("horizontalAccuracyMeters"), -1.0)
+            if samples_el is not None
+            else -1.0
+        )
 
         locations.append(
             Location(
@@ -166,7 +178,9 @@ def parse_xml_bytes(xml_bytes: bytes) -> Recording:
     )
 
 
-def compute_rms(accelerations: list[Acceleration], window_secs: float = 0.5) -> tuple[list[float], list[float]]:
+def compute_rms(
+    accelerations: list[Acceleration], window_secs: float = 0.5
+) -> tuple[list[float], list[float]]:
     if len(accelerations) < 2:
         return ([], [])
 
@@ -210,7 +224,9 @@ def average_location_center(locations: Iterable[Location]) -> TrackCenter | None
     return TrackCenter(lat=lat_sum / count, lon=lon_sum / count)
 
 
-def _collect_samples(samples_el: ET.Element) -> tuple[list[HeartRate], list[Acceleration]]:
+def _collect_samples(
+    samples_el: ET.Element,
+) -> tuple[list[HeartRate], list[Acceleration]]:
     heart_rates: list[HeartRate] = []
     accelerations: list[Acceleration] = []
 

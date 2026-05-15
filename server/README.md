@@ -23,20 +23,22 @@ Location lookups are cached separately as `.location.json` sidecars so public ge
 
 ```bash
 cd server
-python3 -m venv .venv
+make setup
 . .venv/bin/activate
-pip install -r requirements.txt
 ```
+
+`make setup` recreates `.venv` from scratch and installs the server's development dependencies.
 
 ## Run locally
 
 ```bash
 cd server
-. .venv/bin/activate
-python3 main.py --uploads-dir ./uploads --port 8080
+make run
 ```
 
 The server binds to `0.0.0.0`, so other devices on your LAN can reach it via your computer's IP address, for example `http://192.168.1.23:8080`.
+
+Override the defaults with `make run PORT=9090 UPLOADS_DIR=/data/foil`.
 
 ## Tests
 
@@ -44,6 +46,19 @@ The server binds to `0.0.0.0`, so other devices on your LAN can reach it via you
 cd server
 make test
 ```
+
+## Linting and formatting
+
+```bash
+cd server
+make ruff
+make black-check
+make black
+```
+
+`make lint` runs `ruff` plus `black --check` for the server codebase.
+
+The Make targets automatically prefer `.venv/bin/python` when it exists. `make run` and `make test` also set the package root on `PYTHONPATH`, so you can run the server and test suite from inside `server/` without re-activating the virtual environment.
 
 ## Uploading a file from curl
 
@@ -118,5 +133,5 @@ Other no-per-request-cost options:
 When using the public OSM services, keep request volume low, keep caching enabled, and send an identifying User-Agent.
 
 ```bash
-/opt/foil/server/.venv/bin/python /opt/foil/server/main.py --port 9090 --uploads-dir /data/foil
+PYTHONPATH=/opt/foil /opt/foil/server/.venv/bin/python -m server.main --port 9090 --uploads-dir /data/foil
 ```

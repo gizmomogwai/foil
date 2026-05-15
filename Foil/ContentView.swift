@@ -65,7 +65,7 @@ struct ContentView: View {
                     NavigationLink {
                         UploadBrowserView(model: uploadBrowser)
                     } label: {
-                        Label("Uploads", systemImage: "tray.full")
+                        Label("Recordings", systemImage: "tray.full")
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
@@ -91,10 +91,10 @@ struct ContentView: View {
             .onAppear {
                 uploadBrowser.refresh()
             }
-            .onChange(of: recorder.lastExportURL?.path) { _ in
+            .onChange(of: recorder.lastExportURL?.path) {
                 uploadBrowser.refresh()
             }
-            .onChange(of: recorder.errorMessage) { _ in
+            .onChange(of: recorder.errorMessage) {
                 uploadBrowser.refresh()
             }
         }

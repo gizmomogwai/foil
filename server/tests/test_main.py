@@ -45,7 +45,7 @@ SAMPLE_TRACK_LOCATION = ResolvedTrackLocation(
 )
 
 
-def call_app(app: FoilApp, *, method: str, path: str, body: bytes = b"", content_type: str = ""):
+def call_app(app, *, method: str, path: str, body: bytes = b"", content_type: str = ""):
     captured: dict[str, object] = {}
 
     def start_response(status, headers, exc_info=None):
@@ -74,13 +74,19 @@ def call_app(app: FoilApp, *, method: str, path: str, body: bytes = b"", content
     return captured["status"], dict(captured["headers"]), response_body
 
 
-def make_multipart(filename: str, content: bytes, part_content_type: str = "application/octet-stream"):
+def make_multipart(
+    filename: str, content: bytes, part_content_type: str = "application/octet-stream"
+):
     boundary = "----FoilBoundary"
     body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-        f"Content-Type: {part_content_type}\r\n\r\n"
-    ).encode("utf-8") + content + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: {part_content_type}\r\n\r\n"
+        ).encode("utf-8")
+        + content
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
     return body, f"multipart/form-data; boundary={boundary}"
 
 
@@ -91,7 +97,11 @@ class FoilAppTests(unittest.TestCase):
         self.error_reports_dir = self.uploads_dir / "error-reports"
         self.uploads_dir.mkdir(parents=True)
         self.error_reports_dir.mkdir()
-        self.app = create_app(AppState(uploads_dir=self.uploads_dir, error_reports_dir=self.error_reports_dir))
+        self.app = create_app(
+            AppState(
+                uploads_dir=self.uploads_dir, error_reports_dir=self.error_reports_dir
+            )
+        )
 
     def tearDown(self):
         self.tempdir.cleanup()
@@ -103,9 +113,13 @@ class FoilAppTests(unittest.TestCase):
         (self.uploads_dir / oldest_name).write_bytes(b"")
         (self.uploads_dir / middle_name).write_bytes(b"")
         (self.uploads_dir / newest_name).write_bytes(b"")
-        (self.uploads_dir / "2026-05-03T16:20:47.html").write_text("ignored", encoding="utf-8")
+        (self.uploads_dir / "2026-05-03T16:20:47.html").write_text(
+            "ignored", encoding="utf-8"
+        )
         (self.uploads_dir / "Foil-20260503-162047.gpx.gz").write_bytes(b"legacy")
-        (self.error_reports_dir / "2026-05-06T08:21:35-error.txt").write_text("boom", encoding="utf-8")
+        (self.error_reports_dir / "2026-05-06T08:21:35-error.txt").write_text(
+            "boom", encoding="utf-8"
+        )
 
         status, _, body = call_app(self.app, method="GET", path="/")
 
@@ -125,14 +139,19 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn(f'/errors/{quote("2026-05-06T08:21:35-error.txt")}', html)
         self.assertIn(f'action="/delete/{quote(oldest_name)}"', html)
         self.assertIn(f"Delete recording {oldest_name}?", html)
-        self.assertIn(f'action="/delete/error-report/{quote("2026-05-06T08:21:35-error.txt")}"', html)
+        self.assertIn(
+            f'action="/delete/error-report/{quote("2026-05-06T08:21:35-error.txt")}"',
+            html,
+        )
         self.assertNotIn("2026-05-03T16:20:47.html", html)
 
     def test_api_data_returns_json(self):
         path = self.uploads_dir / "2026-05-11T10:00:05.gpx.gz"
         path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
 
-        status, headers, body = call_app(self.app, method="GET", path=f"/api/data/{path.name}")
+        status, headers, body = call_app(
+            self.app, method="GET", path=f"/api/data/{path.name}"
+        )
 
         self.assertEqual(status, "200 OK")
         self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
@@ -144,8 +163,13 @@ class FoilAppTests(unittest.TestCase):
         path = self.uploads_dir / "2026-05-11T10:00:05.gpx.gz"
         path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
 
-        with patch("server.plotting.geocoding.resolve_recording_location", return_value=SAMPLE_TRACK_LOCATION):
-            status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
+        with patch(
+            "server.plotting.geocoding.resolve_recording_location",
+            return_value=SAMPLE_TRACK_LOCATION,
+        ):
+            status, _, body = call_app(
+                self.app, method="GET", path=f"/files/{path.name}"
+            )
 
         self.assertEqual(status, "200 OK")
         html = body.decode("utf-8")
@@ -172,10 +196,17 @@ class FoilAppTests(unittest.TestCase):
         path = self.uploads_dir / "2026-05-11T10:00:05.gpx.gz"
         path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
         html_path = self.uploads_dir / "2026-05-11T10:00:05.html"
-        html_path.write_text("<html><body>old cached page</body></html>", encoding="utf-8")
+        html_path.write_text(
+            "<html><body>old cached page</body></html>", encoding="utf-8"
+        )
 
-        with patch("server.plotting.geocoding.resolve_recording_location", return_value=SAMPLE_TRACK_LOCATION):
-            status, _, body = call_app(self.app, method="GET", path=f"/files/{path.name}")
+        with patch(
+            "server.plotting.geocoding.resolve_recording_location",
+            return_value=SAMPLE_TRACK_LOCATION,
+        ):
+            status, _, body = call_app(
+                self.app, method="GET", path=f"/files/{path.name}"
+            )
 
         self.assertEqual(status, "200 OK")
         html = body.decode("utf-8")
@@ -195,18 +226,36 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("Lake Zurich", html)
 
     def test_upload_accepts_gpx_gz(self):
-        body, content_type = make_multipart("2026-05-11T10:00:05.gpx.gz", b"payload", "application/gzip")
+        body, content_type = make_multipart(
+            "2026-05-11T10:00:05.gpx.gz", b"payload", "application/gzip"
+        )
 
-        status, headers, _ = call_app(self.app, method="POST", path="/upload", body=body, content_type=content_type)
+        status, headers, _ = call_app(
+            self.app,
+            method="POST",
+            path="/upload",
+            body=body,
+            content_type=content_type,
+        )
 
         self.assertEqual(status, "303 See Other")
         self.assertEqual(headers["Location"], "/")
-        self.assertEqual((self.uploads_dir / "2026-05-11T10:00:05.gpx.gz").read_bytes(), b"payload")
+        self.assertEqual(
+            (self.uploads_dir / "2026-05-11T10:00:05.gpx.gz").read_bytes(), b"payload"
+        )
 
     def test_upload_rejects_legacy_recording_name(self):
-        body, content_type = make_multipart("Foil-2026-05-11T10:00:05.gpx.gz", b"payload", "application/gzip")
+        body, content_type = make_multipart(
+            "Foil-2026-05-11T10:00:05.gpx.gz", b"payload", "application/gzip"
+        )
 
-        status, _, body = call_app(self.app, method="POST", path="/upload", body=body, content_type=content_type)
+        status, _, body = call_app(
+            self.app,
+            method="POST",
+            path="/upload",
+            body=body,
+            content_type=content_type,
+        )
 
         self.assertEqual(status, "400 Bad Request")
         self.assertIn("Only <timestamp>.gpx.gz files accepted", body.decode("utf-8"))
@@ -223,11 +272,16 @@ class FoilAppTests(unittest.TestCase):
         )
 
         self.assertEqual(status, "400 Bad Request")
-        self.assertIn("Only timestamp-leading or legacy Foil error report .txt files accepted", body.decode("utf-8"))
+        self.assertIn(
+            "Only timestamp-leading or legacy Foil error report .txt files accepted",
+            body.decode("utf-8"),
+        )
 
     def test_error_report_page_renders_text(self):
         name = "2026-05-06T08:21:35-error.txt"
-        (self.error_reports_dir / name).write_text("boom\nstack trace", encoding="utf-8")
+        (self.error_reports_dir / name).write_text(
+            "boom\nstack trace", encoding="utf-8"
+        )
 
         status, headers, body = call_app(self.app, method="GET", path=f"/errors/{name}")
 
@@ -237,14 +291,16 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn('data-theme="zenburn"', html)
         self.assertIn("boom", html)
         self.assertIn("stack trace", html)
-        self.assertIn(f'/download/error-report/{quote(name)}', html)
+        self.assertIn(f"/download/error-report/{quote(name)}", html)
 
     def test_error_report_download_returns_plain_text(self):
         name = "2026-05-06T08:21:35-error.txt"
         payload = b"boom\nstack trace"
         (self.error_reports_dir / name).write_bytes(payload)
 
-        status, headers, body = call_app(self.app, method="GET", path=f"/download/error-report/{name}")
+        status, headers, body = call_app(
+            self.app, method="GET", path=f"/download/error-report/{name}"
+        )
 
         self.assertEqual(status, "200 OK")
         self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
@@ -259,7 +315,9 @@ class FoilAppTests(unittest.TestCase):
         html_path.write_text("cached", encoding="utf-8")
         location_cache_path.write_text('{"cached":true}', encoding="utf-8")
 
-        status, headers, body = call_app(self.app, method="POST", path=f"/delete/{name}")
+        status, headers, body = call_app(
+            self.app, method="POST", path=f"/delete/{name}"
+        )
 
         self.assertEqual(status, "303 See Other")
         self.assertEqual(headers["Location"], "/")
@@ -277,7 +335,9 @@ class FoilAppTests(unittest.TestCase):
         html_path.write_text("cached", encoding="utf-8")
         location_cache_path.write_text('{"cached":true}', encoding="utf-8")
 
-        status, headers, body = call_app(self.app, method="POST", path=f"/delete/cache/{name}")
+        status, headers, body = call_app(
+            self.app, method="POST", path=f"/delete/cache/{name}"
+        )
 
         self.assertEqual(status, "303 See Other")
         self.assertEqual(headers["Location"], "/")
@@ -291,7 +351,9 @@ class FoilAppTests(unittest.TestCase):
         path = self.error_reports_dir / name
         path.write_text("boom", encoding="utf-8")
 
-        status, headers, body = call_app(self.app, method="POST", path=f"/delete/error-report/{name}")
+        status, headers, body = call_app(
+            self.app, method="POST", path=f"/delete/error-report/{name}"
+        )
 
         self.assertEqual(status, "303 See Other")
         self.assertEqual(headers["Location"], "/")

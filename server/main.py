@@ -15,16 +15,9 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 from bottle import Bottle, HTTPResponse, request, template
 
-try:
-    from . import geocoding, gpx, plotting
-    from .gpx import load_recording
-    from .plotting import default_html_output_path, write_recording_html
-except ImportError:  # pragma: no cover - allows `python server/main.py`
-    import geocoding
-    import gpx
-    import plotting
-    from gpx import load_recording
-    from plotting import default_html_output_path, write_recording_html
+from . import geocoding, gpx, plotting
+from .gpx import load_recording
+from .plotting import default_html_output_path, write_recording_html
 
 LOGGER = logging.getLogger("foil_server")
 VIEWS_DIR = Path(__file__).with_name("views")
@@ -134,7 +127,9 @@ def create_app(state: AppState) -> Bottle:
         try:
             path.unlink()
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}"
+            )
 
         return redirect_home()
 
@@ -148,7 +143,9 @@ def create_app(state: AppState) -> Bottle:
         try:
             delete_recording_cache_files(path)
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}"
+            )
 
         return redirect_home()
 
@@ -163,7 +160,9 @@ def create_app(state: AppState) -> Bottle:
             path.unlink()
             delete_recording_cache_files(path)
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Delete failed: {exc}"
+            )
 
         return redirect_home()
 
@@ -176,19 +175,31 @@ def create_app(state: AppState) -> Bottle:
         _, source_path = resolved
         html_path = default_html_output_path(source_path)
         if (
-            is_stale(html_path, source_path, Path(plotting.__file__), Path(gpx.__file__), Path(geocoding.__file__))
+            is_stale(
+                html_path,
+                source_path,
+                Path(plotting.__file__),
+                Path(gpx.__file__),
+                Path(geocoding.__file__),
+            )
             or recording_html_cache_is_outdated(html_path)
             or geocoding.location_cache_requires_refresh(source_path, html_path)
         ):
             try:
-                write_recording_html(source_path, output_path=html_path, title=source_path.name)
+                write_recording_html(
+                    source_path, output_path=html_path, title=source_path.name
+                )
             except (OSError, ValueError) as exc:
-                return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Render error: {exc}")
+                return text_response(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, f"Render error: {exc}"
+                )
 
         try:
             return html_response(html_path.read_text(encoding="utf-8"))
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}"
+            )
 
     @app.get("/errors/<raw_name:path>")
     def error_report_html(raw_name: str) -> HTTPResponse:
@@ -200,7 +211,9 @@ def create_app(state: AppState) -> Bottle:
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}"
+            )
 
         return html_response(render_error_report(safe_name, content))
 
@@ -214,7 +227,9 @@ def create_app(state: AppState) -> Bottle:
         try:
             body = path.read_bytes()
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}"
+            )
 
         return download_response(
             safe_name=safe_name,
@@ -232,12 +247,18 @@ def create_app(state: AppState) -> Bottle:
         try:
             body = path.read_bytes()
         except OSError as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}"
+            )
 
         return download_response(
             safe_name=safe_name,
             body=body,
-            content_type="application/gzip" if safe_name.endswith(".gz") else "application/gpx+xml",
+            content_type=(
+                "application/gzip"
+                if safe_name.endswith(".gz")
+                else "application/gpx+xml"
+            ),
         )
 
     @app.get("/api/data/<raw_name:path>")
@@ -250,11 +271,15 @@ def create_app(state: AppState) -> Bottle:
         try:
             recording = load_recording(path)
         except (OSError, ValueError) as exc:
-            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Parse error: {exc}")
+            return text_response(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"Parse error: {exc}"
+            )
 
         return json_response(recording.to_json())
 
     return app
+
+
 def render_error_report(file_name: str, content: str) -> str:
     return render_template(
         "error_report.tpl",
@@ -272,7 +297,9 @@ def render_template(template_name: str, **kwargs) -> str:
 def render_delete_form(action: str, confirm_message: str | None = None) -> str:
     onsubmit = ""
     if confirm_message is not None:
-        confirm_js = escape(f"return confirm({json.dumps(confirm_message)})", quote=True)
+        confirm_js = escape(
+            f"return confirm({json.dumps(confirm_message)})", quote=True
+        )
         onsubmit = f' onsubmit="{confirm_js}"'
     return f'<form method="post" action="{action}"{onsubmit}><button type="submit" class="danger">Delete</button></form>'
 
@@ -317,8 +344,12 @@ def resolve_recording_path(state: AppState, raw_name: str) -> tuple[str, Path] |
     return resolve_existing_path(raw_name, state.uploads_dir, is_recording_file_name)
 
 
-def resolve_error_report_path(state: AppState, raw_name: str) -> tuple[str, Path] | None:
-    return resolve_existing_path(raw_name, state.error_reports_dir, is_error_report_file_name)
+def resolve_error_report_path(
+    state: AppState, raw_name: str
+) -> tuple[str, Path] | None:
+    return resolve_existing_path(
+        raw_name, state.error_reports_dir, is_error_report_file_name
+    )
 
 
 def resolve_existing_path(
@@ -338,7 +369,11 @@ def resolve_existing_path(
 
 
 def list_files(directory: Path) -> list[str]:
-    files = [path.name for path in directory.iterdir() if path.is_file() and is_recording_file_name(path.name)]
+    files = [
+        path.name
+        for path in directory.iterdir()
+        if path.is_file() and is_recording_file_name(path.name)
+    ]
     return sorted(files, reverse=True)
 
 
@@ -348,12 +383,18 @@ def is_recording_file_name(name: str) -> bool:
 
 
 def list_error_reports(directory: Path) -> list[str]:
-    files = [path.name for path in directory.iterdir() if path.is_file() and is_error_report_file_name(path.name)]
+    files = [
+        path.name
+        for path in directory.iterdir()
+        if path.is_file() and is_error_report_file_name(path.name)
+    ]
     return sorted(files, reverse=True)
 
 
 def is_error_report_file_name(name: str) -> bool:
-    return is_timestamp_leading_error_report_file_name(name) or is_legacy_error_report_file_name(name)
+    return is_timestamp_leading_error_report_file_name(
+        name
+    ) or is_legacy_error_report_file_name(name)
 
 
 def is_timestamp_leading_error_report_file_name(name: str) -> bool:
@@ -457,7 +498,9 @@ def json_response(payload: dict[str, object]) -> HTTPResponse:
     )
 
 
-def download_response(*, safe_name: str, body: bytes, content_type: str) -> HTTPResponse:
+def download_response(
+    *, safe_name: str, body: bytes, content_type: str
+) -> HTTPResponse:
     return HTTPResponse(
         body=body,
         status=HTTPStatus.OK.value,
@@ -477,8 +520,15 @@ def redirect_home() -> HTTPResponse:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="foil-server", description="Foil GPX recording server")
-    parser.add_argument("--uploads-dir", type=Path, default=Path("./uploads"), help="Directory where uploaded files are stored")
+    parser = argparse.ArgumentParser(
+        prog="foil-server", description="Foil GPX recording server"
+    )
+    parser.add_argument(
+        "--uploads-dir",
+        type=Path,
+        default=Path("./uploads"),
+        help="Directory where uploaded files are stored",
+    )
     parser.add_argument("--port", type=int, default=8080, help="TCP port to listen on")
     return parser.parse_args()
 

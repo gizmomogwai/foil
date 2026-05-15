@@ -33,12 +33,8 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import savgol_filter
 
-try:
-    from . import geocoding
-    from .gpx import Location, Recording, load_recording
-except ImportError:  # pragma: no cover - allows `python server/main.py`
-    import geocoding
-    from gpx import Location, Recording, load_recording
+from . import geocoding
+from .gpx import Location, Recording, load_recording
 
 PUMP_MIN_HEIGHT_G = 1.2
 PUMP_MIN_DISTANCE_S = 0.30
@@ -335,7 +331,9 @@ def save_recording_html(
     resolved_location: geocoding.ResolvedTrackLocation | None = None,
 ) -> PlotSummary:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    layout, summary = build_recording_layout(recording, resolved_location=resolved_location)
+    layout, summary = build_recording_layout(
+        recording, resolved_location=resolved_location
+    )
     html = file_html(layout, resources=CDN, title=title, theme=ZENBURN_THEME)
     html = _decorate_recording_html(html, title, recording_name)
     output_path.write_text(html, encoding="utf-8")
@@ -458,7 +456,8 @@ def build_recording_layout(
 
     def _hover(extra_tooltips):
         return HoverTool(
-            tooltips=[("time", "@x{%H:%M:%S.%3N}"), ("Δt", "@xms{custom}")] + extra_tooltips,
+            tooltips=[("time", "@x{%H:%M:%S.%3N}"), ("Δt", "@xms{custom}")]
+            + extra_tooltips,
             formatters={"@x": "datetime", "@xms": delta_fmt},
             mode="vline",
         )
@@ -484,7 +483,14 @@ def build_recording_layout(
     ) -> ColumnDataSource:
         overlay_source = ColumnDataSource(data=_empty_like(source))
         if line_width is not None:
-            plot.line("x", "y", source=overlay_source, color=color, line_width=line_width, alpha=line_alpha)
+            plot.line(
+                "x",
+                "y",
+                source=overlay_source,
+                color=color,
+                line_width=line_width,
+                alpha=line_alpha,
+            )
         if scatter_size is not None:
             plot.scatter(
                 "x",
@@ -543,7 +549,9 @@ def build_recording_layout(
         _register_plot(plot, speed_main_plots)
 
         spd = np.clip(np.array(speeds, dtype=float), 0.0, None)
-        ts_gps = np.array([location.time.timestamp() for location in recording.locations], dtype=float)
+        ts_gps = np.array(
+            [location.time.timestamp() for location in recording.locations], dtype=float
+        )
         dt_gps = float(np.median(np.diff(ts_gps))) if len(ts_gps) > 1 else 1.0
         fs_gps = 1.0 / dt_gps if dt_gps > 0 else 1.0
 
@@ -552,16 +560,22 @@ def build_recording_layout(
         ema_spd = np.zeros_like(spd)
         ema_spd[0] = spd[0]
         for index in range(1, len(spd)):
-            ema_spd[index] = alpha_spd * spd[index] + (1.0 - alpha_spd) * ema_spd[index - 1]
+            ema_spd[index] = (
+                alpha_spd * spd[index] + (1.0 - alpha_spd) * ema_spd[index - 1]
+            )
         source = _make_source(times, y=ema_spd.tolist())
-        plot = _make_fig(f"Speed EMA  (τ = {tau_spd:.0f} s, α = {alpha_spd:.3f})", "km/h")
+        plot = _make_fig(
+            f"Speed EMA  (τ = {tau_spd:.0f} s, α = {alpha_spd:.3f})", "km/h"
+        )
         plot.line("x", "y", source=source, color=ZENBURN_ORANGE, line_width=1.5)
         _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=3)
         _add_run_bands(plot)
         plot.add_tools(_hover([("EMA speed", "@y{0.2f} km/h")]))
         _register_plot(plot, speed_detail_plots)
 
-        speed_window = _bounded_odd_window(len(spd), max(5, int(round(5.0 * fs_gps)) | 1), minimum=5, polyorder=2)
+        speed_window = _bounded_odd_window(
+            len(spd), max(5, int(round(5.0 * fs_gps)) | 1), minimum=5, polyorder=2
+        )
         if speed_window is not None:
             sg_spd = savgol_filter(spd, window_length=speed_window, polyorder=2)
             sg_spd = np.clip(sg_spd, 0.0, None)
@@ -599,8 +613,13 @@ def build_recording_layout(
 
     if recording.accelerations:
         times = [acceleration.time for acceleration in recording.accelerations]
-        mags = np.array([acceleration.mag for acceleration in recording.accelerations], dtype=float)
-        ts_sec = np.array([acceleration.time.timestamp() for acceleration in recording.accelerations], dtype=float)
+        mags = np.array(
+            [acceleration.mag for acceleration in recording.accelerations], dtype=float
+        )
+        ts_sec = np.array(
+            [acceleration.time.timestamp() for acceleration in recording.accelerations],
+            dtype=float,
+        )
         dt_median = float(np.median(np.diff(ts_sec))) if len(ts_sec) > 1 else 0.01
         fs = 1.0 / dt_median if dt_median > 0 else 100.0
 
@@ -609,7 +628,9 @@ def build_recording_layout(
 
         source = _make_source(times, y=mags.tolist())
         plot = _make_fig("Acceleration Magnitude |a|", "g")
-        plot.line("x", "y", source=source, color=ZENBURN_MAGENTA, line_width=0.75, alpha=0.9)
+        plot.line(
+            "x", "y", source=source, color=ZENBURN_MAGENTA, line_width=0.75, alpha=0.9
+        )
         _add_overlay(plot, source, color=ZENBURN_YELLOW, line_width=2.5)
         if len(pump_idx):
             pump_times = [times[index] for index in pump_idx]
@@ -625,7 +646,13 @@ def build_recording_layout(
                 legend_label="pump",
                 alpha=0.8,
             )
-            _add_overlay(plot, pump_source, color=ZENBURN_YELLOW, line_width=None, scatter_size=10)
+            _add_overlay(
+                plot,
+                pump_source,
+                color=ZENBURN_YELLOW,
+                line_width=None,
+                scatter_size=10,
+            )
             plot.legend.location = "top_left"
         plot.add_tools(_hover([("|a|", "@y{0.4f} g")]))
         _register_plot(plot, accel_main_plots)
@@ -635,40 +662,72 @@ def build_recording_layout(
             step_values = [0] + list(range(1, len(pump_idx) + 1)) + [len(pump_idx)]
             source = _make_source(step_times, y=step_values)
             plot = _make_fig("Accumulated Pumps", "pumps")
-            pump_count_selected_source = ColumnDataSource(data={key: list(value) for key, value in source.data.items()})
-            plot.step("x", "y", source=pump_count_selected_source, color=ZENBURN_CYAN, line_width=2, mode="after")
+            pump_count_selected_source = ColumnDataSource(
+                data={key: list(value) for key, value in source.data.items()}
+            )
+            plot.step(
+                "x",
+                "y",
+                source=pump_count_selected_source,
+                color=ZENBURN_CYAN,
+                line_width=2,
+                mode="after",
+            )
             plot.add_tools(_hover([("count", "@y{0.0f}")]))
             _register_plot(plot, accel_detail_plots)
 
             pump_events = np.zeros(len(mags))
             pump_events[pump_idx] = 1.0
-            rate_raw = gaussian_filter1d(pump_events.astype(float), sigma=PUMP_RATE_SIGMA_S * fs)
+            rate_raw = gaussian_filter1d(
+                pump_events.astype(float), sigma=PUMP_RATE_SIGMA_S * fs
+            )
             rate_ppm = rate_raw * fs * 60
             pump_cadence_full_source = _make_source(times, y=rate_ppm.tolist())
             pump_cadence_selected_source = ColumnDataSource(
-                data={key: list(value) for key, value in pump_cadence_full_source.data.items()}
+                data={
+                    key: list(value)
+                    for key, value in pump_cadence_full_source.data.items()
+                }
             )
             plot = _make_fig("Pump Cadence", "pumps / min")
-            plot.line("x", "y", source=pump_cadence_selected_source, color=ZENBURN_MAGENTA, line_width=1.5)
+            plot.line(
+                "x",
+                "y",
+                source=pump_cadence_selected_source,
+                color=ZENBURN_MAGENTA,
+                line_width=1.5,
+            )
             plot.add_tools(_hover([("cadence", "@y{0.1f} p/min")]))
             _register_plot(plot, accel_detail_plots)
-            pump_events_source = ColumnDataSource(data={"xms": [pump_time.timestamp() * 1000 for pump_time in pump_times]})
+            pump_events_source = ColumnDataSource(
+                data={"xms": [pump_time.timestamp() * 1000 for pump_time in pump_times]}
+            )
 
     run_summaries = tuple(
         RunSummary(
             start=run["start"],
             end=run["end"],
             duration_s=max(0.0, (run["end"] - run["start"]).total_seconds()),
-            distance_m=_track_distance_in_range(recording.locations, run["start"], run["end"]),
-            pump_count=sum(1 for pump_time in pump_times_all if run["start"] <= pump_time <= run["end"]),
+            distance_m=_track_distance_in_range(
+                recording.locations, run["start"], run["end"]
+            ),
+            pump_count=sum(
+                1
+                for pump_time in pump_times_all
+                if run["start"] <= pump_time <= run["end"]
+            ),
         )
         for run in runs
     )
     summary = PlotSummary(pump_count=int(len(pump_idx)), runs=run_summaries)
 
     start_time, end_time = _recording_time_bounds(recording)
-    total_distance_m = _track_distance_m(recording.locations) if recording.locations else None
-    layout_items = [_make_summary_div(recording, summary, resolved_location=resolved_location)]
+    total_distance_m = (
+        _track_distance_m(recording.locations) if recording.locations else None
+    )
+    layout_items = [
+        _make_summary_div(recording, summary, resolved_location=resolved_location)
+    ]
     run_table_layout = _make_run_stats_layout(
         summary,
         start_time=start_time,
@@ -679,10 +738,16 @@ def build_recording_layout(
         layout_items.append(run_table_layout)
 
     if not time_plots and map_plot is None:
-        layout_items.append(Div(text=f'<p style="margin:0;color:{ZENBURN_MUTED};">No plottable data found.</p>'))
+        layout_items.append(
+            Div(
+                text=f'<p style="margin:0;color:{ZENBURN_MUTED};">No plottable data found.</p>'
+            )
+        )
         return column(layout_items, sizing_mode="stretch_width"), summary
 
-    crosshair = CrosshairTool(dimensions="height", line_color=ZENBURN_YELLOW, line_width=1.2, line_alpha=0.9)
+    crosshair = CrosshairTool(
+        dimensions="height", line_color=ZENBURN_YELLOW, line_width=1.2, line_alpha=0.9
+    )
     for plot in time_plots:
         plot.add_tools(crosshair)
 
@@ -731,11 +796,12 @@ def build_recording_layout(
         run_table_source = run_table.source
         run_callback_args = {"run_table_source": run_table_source}
         run_callback_parts = []
-        for index, (full_source, overlay_source, time_field) in enumerate(run_overlay_specs):
+        for index, (full_source, overlay_source, time_field) in enumerate(
+            run_overlay_specs
+        ):
             run_callback_args[f"full_source_{index}"] = full_source
             run_callback_args[f"overlay_source_{index}"] = overlay_source
-            run_callback_parts.append(
-                f"""
+            run_callback_parts.append(f"""
                 {{
                     const source = full_source_{index}.data;
                     const next = {{}};
@@ -755,13 +821,11 @@ def build_recording_layout(
                     overlay_source_{index}.data = next;
                     overlay_source_{index}.change.emit();
                 }}
-                """
-            )
+                """)
         if pump_events_source is not None and pump_count_selected_source is not None:
             run_callback_args["pump_events_source"] = pump_events_source
             run_callback_args["pump_count_selected_source"] = pump_count_selected_source
-            run_callback_parts.append(
-                """
+            run_callback_parts.append("""
                 {
                     const next = {x: [], xms: [], y: []};
                     const effectiveStartMs = indices.length ? start_ms : run_table_source.data.start_ms[0];
@@ -788,13 +852,16 @@ def build_recording_layout(
                     pump_count_selected_source.data = next;
                     pump_count_selected_source.change.emit();
                 }
-                """
-            )
-        if pump_cadence_full_source is not None and pump_cadence_selected_source is not None:
+                """)
+        if (
+            pump_cadence_full_source is not None
+            and pump_cadence_selected_source is not None
+        ):
             run_callback_args["pump_cadence_full_source"] = pump_cadence_full_source
-            run_callback_args["pump_cadence_selected_source"] = pump_cadence_selected_source
-            run_callback_parts.append(
-                """
+            run_callback_args["pump_cadence_selected_source"] = (
+                pump_cadence_selected_source
+            )
+            run_callback_parts.append("""
                 {
                     const source = pump_cadence_full_source.data;
                     const next = {};
@@ -814,8 +881,7 @@ def build_recording_layout(
                     pump_cadence_selected_source.data = next;
                     pump_cadence_selected_source.change.emit();
                 }
-                """
-            )
+                """)
         run_table_source.selected.js_on_change(
             "indices",
             CustomJS(
@@ -829,13 +895,14 @@ def build_recording_layout(
                         start_ms = run_table_source.data.start_ms[selected];
                         end_ms = run_table_source.data.end_ms[selected];
                     }
-                """
-                + "".join(run_callback_parts),
+                """ + "".join(run_callback_parts),
             ),
         )
 
     if speed_main_plots:
-        speed_main_plots[0].title.text += "   ·   click to set reference time and map marker"
+        speed_main_plots[
+            0
+        ].title.text += "   ·   click to set reference time and map marker"
     if map_plot is not None:
         layout_items.append(map_plot)
 
@@ -878,8 +945,7 @@ def _make_summary_div(
         f'<td style="padding:8px;color:{ZENBURN_FG};font-size:0.9rem;font-weight:600;word-break:break-word;">{escape(value)}</td>'
         for _, value in items
     )
-    return Div(
-        text=f"""
+    return Div(text=f"""
         <section style="margin:0 0 12px;">
           <h2 style="margin:0 0 8px;color:{ZENBURN_YELLOW};font-size:0.95rem;line-height:1.2;">Rough Data</h2>
           <div style="overflow-x:auto;">
@@ -889,11 +955,16 @@ def _make_summary_div(
             </table>
           </div>
         </section>
-        """
-    )
+        """)
 
 
-def _make_plot_section(*, toggle_label: str, section_title: str, main_plots: Sequence, detail_plots: Sequence):
+def _make_plot_section(
+    *,
+    toggle_label: str,
+    section_title: str,
+    main_plots: Sequence,
+    detail_plots: Sequence,
+):
     section_children = [
         Div(
             text=(
@@ -906,7 +977,9 @@ def _make_plot_section(*, toggle_label: str, section_title: str, main_plots: Seq
     ]
 
     if detail_plots:
-        detail_layout = column(list(detail_plots), sizing_mode="stretch_width", visible=False)
+        detail_layout = column(
+            list(detail_plots), sizing_mode="stretch_width", visible=False
+        )
         detail_count = len(detail_plots)
         detail_toggle = Toggle(
             label=f"Details ({detail_count})",
@@ -930,7 +1003,9 @@ def _make_plot_section(*, toggle_label: str, section_title: str, main_plots: Seq
         )
         section_children.extend([detail_toggle, detail_layout])
 
-    section_layout = column(section_children, sizing_mode="stretch_width", visible=False)
+    section_layout = column(
+        section_children, sizing_mode="stretch_width", visible=False
+    )
     section_toggle = Toggle(
         label=toggle_label,
         active=False,
@@ -961,14 +1036,24 @@ def _make_run_stats_layout(
     if not summary.runs or start_time is None or end_time is None:
         return None
 
-    labels = ["Total"] + [f"Run {index}" for index, _ in enumerate(summary.runs, start=1)]
+    labels = ["Total"] + [
+        f"Run {index}" for index, _ in enumerate(summary.runs, start=1)
+    ]
     durations = [_format_duration_seconds((end_time - start_time).total_seconds())] + [
         _format_duration_seconds(run.duration_s) for run in summary.runs
     ]
-    distances = [_format_distance(total_distance_m)] + [_format_distance(run.distance_m) for run in summary.runs]
-    pump_counts = [str(summary.pump_count)] + [str(run.pump_count) for run in summary.runs]
-    start_ms = [start_time.timestamp() * 1000] + [run.start.timestamp() * 1000 for run in summary.runs]
-    end_ms = [end_time.timestamp() * 1000] + [run.end.timestamp() * 1000 for run in summary.runs]
+    distances = [_format_distance(total_distance_m)] + [
+        _format_distance(run.distance_m) for run in summary.runs
+    ]
+    pump_counts = [str(summary.pump_count)] + [
+        str(run.pump_count) for run in summary.runs
+    ]
+    start_ms = [start_time.timestamp() * 1000] + [
+        run.start.timestamp() * 1000 for run in summary.runs
+    ]
+    end_ms = [end_time.timestamp() * 1000] + [
+        run.end.timestamp() * 1000 for run in summary.runs
+    ]
     source = ColumnDataSource(
         data={
             "label": labels,
@@ -1018,8 +1103,12 @@ def _summary_items(
 ) -> list[tuple[str, str]]:
     start_time, end_time = _recording_time_bounds(recording)
     distance_m = _track_distance_m(recording.locations) if recording.locations else None
-    max_speed = max((location.speed_kmh for location in recording.locations), default=None)
-    max_heart_rate = max((heart_rate.bpm for heart_rate in recording.heart_rates), default=None)
+    max_speed = max(
+        (location.speed_kmh for location in recording.locations), default=None
+    )
+    max_heart_rate = max(
+        (heart_rate.bpm for heart_rate in recording.heart_rates), default=None
+    )
     location_label = resolved_location.label if resolved_location is not None else "–"
 
     return [
@@ -1035,7 +1124,9 @@ def _summary_items(
     ]
 
 
-def _recording_time_bounds(recording: Recording) -> tuple[datetime | None, datetime | None]:
+def _recording_time_bounds(
+    recording: Recording,
+) -> tuple[datetime | None, datetime | None]:
     timestamps = [
         *(location.time for location in recording.locations),
         *(heart_rate.time for heart_rate in recording.heart_rates),
@@ -1059,7 +1150,7 @@ def _format_duration(start_time: datetime | None, end_time: datetime | None) -> 
         return "–"
     return _format_duration_seconds((end_time - start_time).total_seconds())
 
- 
+
 def _format_duration_seconds(total_seconds: float | None) -> str:
     if total_seconds is None:
         return "–"
@@ -1101,8 +1192,12 @@ def _track_distance_m(locations: Sequence[Location]) -> float:
     )
 
 
-def _track_distance_in_range(locations: Sequence[Location], start_time: datetime, end_time: datetime) -> float:
-    run_locations = [location for location in locations if start_time <= location.time <= end_time]
+def _track_distance_in_range(
+    locations: Sequence[Location], start_time: datetime, end_time: datetime
+) -> float:
+    run_locations = [
+        location for location in locations if start_time <= location.time <= end_time
+    ]
     if len(run_locations) < 2:
         return 0.0
     return _track_distance_m(run_locations)
@@ -1148,7 +1243,7 @@ def _make_track_map(locations: Sequence[Location]):
         WMTSTileSource(
             url="https://tile.openstreetmap.org/{Z}/{X}/{Y}.png",
             attribution=(
-                "&copy; <a href=\"https://www.openstreetmap.org/copyright\">"
+                '&copy; <a href="https://www.openstreetmap.org/copyright">'
                 "OpenStreetMap</a> contributors"
             ),
         )
@@ -1169,9 +1264,21 @@ def _make_track_map(locations: Sequence[Location]):
             "time_ms": [location.time.timestamp() * 1000 for location in locations],
         }
     )
-    indicator_source = ColumnDataSource(data={"x": [], "y": [], "lat": [], "lon": [], "speed_kmh": [], "time": []})
-    plot.line("x", "y", source=path_source, color=ZENBURN_CYAN, line_width=4, alpha=0.9, legend_label="track")
-    hover_points = plot.scatter("x", "y", source=path_source, size=4, color=ZENBURN_FG, alpha=0.2)
+    indicator_source = ColumnDataSource(
+        data={"x": [], "y": [], "lat": [], "lon": [], "speed_kmh": [], "time": []}
+    )
+    plot.line(
+        "x",
+        "y",
+        source=path_source,
+        color=ZENBURN_CYAN,
+        line_width=4,
+        alpha=0.9,
+        legend_label="track",
+    )
+    hover_points = plot.scatter(
+        "x", "y", source=path_source, size=4, color=ZENBURN_FG, alpha=0.2
+    )
     selected_point = plot.scatter(
         "x",
         "y",
@@ -1182,8 +1289,22 @@ def _make_track_map(locations: Sequence[Location]):
         line_width=2,
     )
 
-    plot.scatter([xs[0]], [ys[0]], size=12, color=ZENBURN_GREEN, marker="circle", legend_label="start")
-    plot.scatter([xs[-1]], [ys[-1]], size=12, color=ZENBURN_RED, marker="diamond", legend_label="finish")
+    plot.scatter(
+        [xs[0]],
+        [ys[0]],
+        size=12,
+        color=ZENBURN_GREEN,
+        marker="circle",
+        legend_label="start",
+    )
+    plot.scatter(
+        [xs[-1]],
+        [ys[-1]],
+        size=12,
+        color=ZENBURN_RED,
+        marker="diamond",
+        legend_label="finish",
+    )
     plot.legend.location = "top_left"
     plot.legend.click_policy = "hide"
     plot.add_tools(
@@ -1211,7 +1332,9 @@ def _mercator_y(lat: float) -> float:
     return 6378137.0 * log(tan((pi / 4.0) + (radians(clamped) / 2.0)))
 
 
-def _bounded_odd_window(sample_count: int, target_window: int, minimum: int, polyorder: int) -> int | None:
+def _bounded_odd_window(
+    sample_count: int, target_window: int, minimum: int, polyorder: int
+) -> int | None:
     if sample_count <= polyorder:
         return None
 

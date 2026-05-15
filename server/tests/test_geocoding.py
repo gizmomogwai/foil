@@ -33,8 +33,12 @@ def sample_recording() -> Recording:
     start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
     return Recording(
         locations=[
-            Location(time=start, lat=47.0, lon=8.0, ele=405.0, speed_kmh=12.0, hacc=5.0),
-            Location(time=start, lat=47.1, lon=8.1, ele=406.0, speed_kmh=13.0, hacc=5.0),
+            Location(
+                time=start, lat=47.0, lon=8.0, ele=405.0, speed_kmh=12.0, hacc=5.0
+            ),
+            Location(
+                time=start, lat=47.1, lon=8.1, ele=406.0, speed_kmh=13.0, hacc=5.0
+            ),
         ],
         heart_rates=[],
         accelerations=[],
@@ -64,9 +68,16 @@ class LocationLookupServiceTests(unittest.TestCase):
         self.assertEqual(location.label, "Lake Zurich")
         self.assertEqual(location.provider, "overpass")
         self.assertEqual(location.kind, "lake")
-        self.assertEqual(requests_seen, [("POST", "https://overpass.test/api/interpreter")])
-        self.assertIn("Location lookup request: POST https://overpass.test/api/interpreter", logs.output[0])
-        self.assertIn("Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1])
+        self.assertEqual(
+            requests_seen, [("POST", "https://overpass.test/api/interpreter")]
+        )
+        self.assertIn(
+            "Location lookup request: POST https://overpass.test/api/interpreter",
+            logs.output[0],
+        )
+        self.assertIn(
+            "Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1]
+        )
         self.assertIn("&R", logs.output[1])
 
     def test_lookup_falls_back_to_nominatim_when_no_lake_found(self):
@@ -92,11 +103,23 @@ class LocationLookupServiceTests(unittest.TestCase):
         self.assertEqual(location.provider, "nominatim")
         self.assertEqual(location.kind, "locality")
         self.assertEqual(len(requests_seen), 2)
-        self.assertEqual(requests_seen[0], ("POST", "https://overpass.test/api/interpreter"))
-        self.assertTrue(requests_seen[1][1].startswith("https://nominatim.test/reverse?"))
-        self.assertIn("Location lookup request: POST https://overpass.test/api/interpreter", logs.output[0])
-        self.assertIn("Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1])
-        self.assertIn("Location lookup request: GET https://nominatim.test/reverse?", logs.output[2])
+        self.assertEqual(
+            requests_seen[0], ("POST", "https://overpass.test/api/interpreter")
+        )
+        self.assertTrue(
+            requests_seen[1][1].startswith("https://nominatim.test/reverse?")
+        )
+        self.assertIn(
+            "Location lookup request: POST https://overpass.test/api/interpreter",
+            logs.output[0],
+        )
+        self.assertIn(
+            "Location lookup replay: https://overpass-turbo.eu/?Q=", logs.output[1]
+        )
+        self.assertIn(
+            "Location lookup request: GET https://nominatim.test/reverse?",
+            logs.output[2],
+        )
 
 
 class RecordingLocationCacheTests(unittest.TestCase):

@@ -356,8 +356,8 @@ def _decorate_recording_html(html: str, title: str, recording_name: str) -> str:
             '      <header class="foil-page-header">\n'
             '        <div class="foil-page-actions">\n'
             '          <a class="foil-page-action" href="/">Back to recordings</a>\n'
-            f'          <form class="foil-page-inline-form" method="post" action="{cache_action}" onsubmit="return confirm(\'Delete cached HTML and location data for this track?\')">\n'
-            '            <button type="submit" class="foil-page-action foil-page-action-danger">Delete cached data</button>\n'
+            f'          <form class="foil-page-inline-form" method="post" action="{cache_action}" onsubmit="return confirm(\'Delete cached HTML for this track? Shared lake-name cache stays available.\')">\n'
+            '            <button type="submit" class="foil-page-action foil-page-action-danger">Delete cached HTML</button>\n'
             "          </form>\n"
             "        </div>\n"
             '        <div class="foil-page-title">\n'

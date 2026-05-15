@@ -9,15 +9,15 @@ A small Bottle-based Python server that stores Foil `.gpx.gz` recordings, accept
 - **Browse** all uploaded recordings
 - **Browse** uploaded error reports from the main page
 - **Delete** recordings and error reports from the main page
-- **Clear** per-track cached detail data (`.html` and `.location.json`) from the track detail view
-- **Resolve** and cache a nearby lake/locality from the average track center on recording detail pages
+- **Clear** per-track cached HTML from the track detail view without dropping the shared lake-name cache
+- **Resolve** and cache nearby lake/locality labels from the average track center on recording detail pages
 - **Visualise** each recording with a tabular overview, an interactive run table that overlays selected segments, an OpenStreetMap track overlay, and per-chart toggles with optional detail plots
 - **Download** raw files
 - **Serve JSON** from `/api/data/<name>` using the Python GPX parser
 
 Generated visualisations are cached as `.html` sidecars next to the uploaded recording and are regenerated automatically when the source GPX or plotting code changes.
 
-Location lookups are cached separately as `.location.json` sidecars so public geocoding services are not hit on every page load.
+Location lookups are cached in a shared `location-cache.json` file in the uploads directory. Cached lake/locality matches are reused for nearby track centers within 2 km so public geocoding services are not hit on every page load.
 
 ## Local setup
 

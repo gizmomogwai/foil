@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import logging
-from math import asin, cos, isclose, radians, sin, sqrt
+from math import asin, cos, radians, sin, sqrt
 import os
 from pathlib import Path
 from typing import Callable
@@ -15,14 +15,16 @@ from .gpx import Recording, TrackCenter, average_location_center, load_recording
 
 LOGGER = logging.getLogger("foil_server.geocoding")
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 FAILURE_RETRY_AFTER = timedelta(hours=6)
 EARTH_RADIUS_M = 6_371_000.0
-OVERPASS_RADIUS_M = 200
+LOCATION_IDENTITY_RADIUS_M = 2_000.0
+OVERPASS_RADIUS_M = int(LOCATION_IDENTITY_RADIUS_M)
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
 DEFAULT_USER_AGENT = "FoilServer/1.0 (+https://github.com/gizmomogwai/foil)"
+SHARED_LOCATION_CACHE_NAME = "location-cache.json"
 
 HttpFetcher = Callable[[Request, float], bytes]
 
@@ -151,7 +153,10 @@ out center tags;
 
         _, _, name, kind = min(candidates)
         return ResolvedTrackLocation(
-            label=name, provider="overpass", kind=kind, center=center
+            label=name,
+            provider="overpass",
+            kind=kind,
+            center=center,
         )
 
     def _reverse_geocode(self, center: TrackCenter) -> ResolvedTrackLocation | None:
@@ -188,15 +193,7 @@ def location_lookup_enabled() -> bool:
 
 
 def default_location_cache_path(source_path: Path) -> Path:
-    source_path = Path(source_path)
-    name = source_path.name
-    if name.endswith(".gpx.gz"):
-        stem = name[:-7]
-    elif name.endswith(".gpx"):
-        stem = name[:-4]
-    else:
-        stem = source_path.stem
-    return source_path.with_name(f"{stem}.location.json")
+    return Path(source_path).parent / SHARED_LOCATION_CACHE_NAME
 
 
 def location_cache_requires_refresh(
@@ -218,8 +215,10 @@ def location_cache_requires_refresh(
         return False
 
     cache_path = default_location_cache_path(source_path)
-    cache_entry = _load_cache_entry(cache_path)
-    if cache_entry is None or not _cache_matches_center(cache_entry, center):
+    current_time = now()
+    cache_payload = _load_cache_payload(cache_path)
+    cache_entry = _find_matching_cache_entry(cache_payload, center, current_time)
+    if cache_entry is None:
         return True
 
     status = cache_entry.get("status")
@@ -227,15 +226,12 @@ def location_cache_requires_refresh(
         if _location_from_cache(cache_entry) is None:
             return True
     elif status == "failed":
-        if _failure_cache_expired(cache_entry, now()):
+        if _failure_cache_expired(cache_entry, current_time):
             return True
     else:
         return True
 
-    try:
-        return cache_path.stat().st_mtime > html_path.stat().st_mtime
-    except OSError:
-        return True
+    return _cache_entry_requires_html_refresh(cache_entry, html_path)
 
 
 def resolve_recording_location(
@@ -254,56 +250,61 @@ def resolve_recording_location(
         return None
 
     cache_path = default_location_cache_path(source_path)
-    cache_entry = _load_cache_entry(cache_path)
     current_time = now()
+    cache_payload = _load_cache_payload(cache_path)
+    cache_entry = _find_matching_cache_entry(cache_payload, center, current_time)
 
-    if cache_entry is not None and _cache_matches_center(cache_entry, center):
+    if cache_entry is not None:
         if cache_entry.get("status") == "resolved":
             cached_location = _location_from_cache(cache_entry)
             if cached_location is not None:
                 return cached_location
-        elif cache_entry.get("status") == "failed" and not _failure_cache_expired(
-            cache_entry, current_time
-        ):
+        elif cache_entry.get("status") == "failed":
             return None
 
     try:
         resolved_location = service.resolve(center)
     except (OSError, ValueError) as exc:
         LOGGER.warning("Location lookup failed for %s: %s", Path(source_path).name, exc)
-        _write_cache_entry(
+        _write_cache_payload(
             cache_path,
-            {
-                "version": CACHE_VERSION,
-                "status": "failed",
-                "checked_at": current_time.isoformat(),
-                "center": center.to_json(),
-                "error": str(exc),
-            },
+            _cache_payload_with_entry(
+                cache_payload,
+                {
+                    "status": "failed",
+                    "checked_at": current_time.isoformat(),
+                    "center": center.to_json(),
+                    "error": str(exc),
+                },
+            ),
         )
         return None
 
     if resolved_location is None:
-        _write_cache_entry(
+        _write_cache_payload(
             cache_path,
-            {
-                "version": CACHE_VERSION,
-                "status": "failed",
-                "checked_at": current_time.isoformat(),
-                "center": center.to_json(),
-                "error": "No nearby lake or locality found",
-            },
+            _cache_payload_with_entry(
+                cache_payload,
+                {
+                    "status": "failed",
+                    "checked_at": current_time.isoformat(),
+                    "center": center.to_json(),
+                    "error": "No nearby lake or locality found",
+                },
+            ),
         )
         return None
 
-    _write_cache_entry(
+    _write_cache_payload(
         cache_path,
-        {
-            "version": CACHE_VERSION,
-            "status": "resolved",
-            "checked_at": current_time.isoformat(),
-            **resolved_location.to_json(),
-        },
+        _cache_payload_with_entry(
+            cache_payload,
+            {
+                "status": "resolved",
+                "checked_at": current_time.isoformat(),
+                **resolved_location.to_json(),
+            },
+        ),
     )
     return resolved_location
 
@@ -322,7 +323,7 @@ def _request_log_url(request: Request) -> str:
     return f"https://overpass-turbo.eu/?{urlencode({'Q': query_text})}&R"
 
 
-def _load_cache_entry(cache_path: Path) -> dict[str, object] | None:
+def _load_cache_payload(cache_path: Path) -> dict[str, object] | None:
     if not cache_path.exists():
         return None
 
@@ -339,10 +340,36 @@ def _load_cache_entry(cache_path: Path) -> dict[str, object] | None:
     if payload.get("version") != CACHE_VERSION:
         return None
 
+    entries = payload.get("entries")
+    if not isinstance(entries, list):
+        LOGGER.warning("Ignoring unexpected location cache entries in %s", cache_path)
+        return None
+
     return payload
 
 
-def _write_cache_entry(cache_path: Path, payload: dict[str, object]) -> None:
+def _cache_payload_with_entry(
+    cache_payload: dict[str, object] | None, entry: dict[str, object]
+) -> dict[str, object]:
+    return {
+        "version": CACHE_VERSION,
+        "radius_m": LOCATION_IDENTITY_RADIUS_M,
+        "entries": [*_cache_entries(cache_payload), entry],
+    }
+
+
+def _cache_entries(cache_payload: dict[str, object] | None) -> list[dict[str, object]]:
+    if cache_payload is None:
+        return []
+
+    entries = cache_payload.get("entries")
+    if not isinstance(entries, list):
+        return []
+
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def _write_cache_payload(cache_path: Path, payload: dict[str, object]) -> None:
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = cache_path.with_name(f"{cache_path.name}.tmp")
     try:
@@ -359,35 +386,103 @@ def _write_cache_entry(cache_path: Path, payload: dict[str, object]) -> None:
             LOGGER.warning("Could not clean up temporary location cache %s", temp_path)
 
 
-def _cache_matches_center(cache_entry: dict[str, object], center: TrackCenter) -> bool:
+def _find_matching_cache_entry(
+    cache_payload: dict[str, object] | None,
+    center: TrackCenter,
+    current_time: datetime,
+) -> dict[str, object] | None:
+    candidates: list[tuple[int, float, float, dict[str, object]]] = []
+
+    for cache_entry in _cache_entries(cache_payload):
+        entry_center = _cache_entry_center(cache_entry)
+        if entry_center is None:
+            continue
+
+        distance_m = _haversine_distance_m(
+            center.lat, center.lon, entry_center.lat, entry_center.lon
+        )
+        if distance_m > LOCATION_IDENTITY_RADIUS_M:
+            continue
+
+        status = cache_entry.get("status")
+        if status == "resolved":
+            if _location_from_cache(cache_entry) is None:
+                continue
+            status_rank = _cache_entry_match_rank(cache_entry)
+        elif status == "failed":
+            if _failure_cache_expired(cache_entry, current_time):
+                continue
+            status_rank = 100
+        else:
+            continue
+
+        checked_at = _cache_checked_at(cache_entry)
+        checked_at_sort = 0.0 if checked_at is None else -checked_at.timestamp()
+        candidates.append((status_rank, distance_m, checked_at_sort, cache_entry))
+
+    if not candidates:
+        return None
+
+    return min(candidates, key=lambda item: (item[0], item[1], item[2]))[3]
+
+
+def _cache_entry_match_rank(cache_entry: dict[str, object]) -> int:
+    kind = _clean_label(cache_entry.get("kind"))
+    if kind is None:
+        return 10
+    if kind in {"lake", "reservoir", "pond", "lagoon", "water"}:
+        return _feature_rank(kind)
+    return 10
+
+
+def _cache_entry_center(cache_entry: dict[str, object]) -> TrackCenter | None:
     payload = cache_entry.get("center")
     if not isinstance(payload, dict):
-        return False
+        return None
 
     lat = payload.get("lat")
     lon = payload.get("lon")
     if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
-        return False
+        return None
 
-    return isclose(float(lat), center.lat, rel_tol=0.0, abs_tol=1e-9) and isclose(
-        float(lon), center.lon, rel_tol=0.0, abs_tol=1e-9
-    )
+    return TrackCenter(lat=float(lat), lon=float(lon))
+
+
+def _cache_checked_at(cache_entry: dict[str, object]) -> datetime | None:
+    checked_at = cache_entry.get("checked_at")
+    if not isinstance(checked_at, str):
+        return None
+
+    try:
+        checked_at_dt = datetime.fromisoformat(checked_at)
+    except ValueError:
+        return None
+
+    if checked_at_dt.tzinfo is None:
+        checked_at_dt = checked_at_dt.replace(tzinfo=timezone.utc)
+
+    return checked_at_dt
+
+
+def _cache_entry_requires_html_refresh(
+    cache_entry: dict[str, object], html_path: Path
+) -> bool:
+    checked_at = _cache_checked_at(cache_entry)
+    if checked_at is None:
+        return True
+
+    try:
+        return checked_at.timestamp() > html_path.stat().st_mtime
+    except OSError:
+        return True
 
 
 def _failure_cache_expired(
     cache_entry: dict[str, object], current_time: datetime
 ) -> bool:
-    checked_at = cache_entry.get("checked_at")
-    if not isinstance(checked_at, str):
+    checked_at_dt = _cache_checked_at(cache_entry)
+    if checked_at_dt is None:
         return True
-
-    try:
-        checked_at_dt = datetime.fromisoformat(checked_at)
-    except ValueError:
-        return True
-
-    if checked_at_dt.tzinfo is None:
-        checked_at_dt = checked_at_dt.replace(tzinfo=timezone.utc)
 
     return current_time - checked_at_dt >= FAILURE_RETRY_AFTER
 
@@ -407,16 +502,15 @@ def _location_from_cache(
     ):
         return None
 
-    lat = center_payload.get("lat")
-    lon = center_payload.get("lon")
-    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+    center = _cache_entry_center(cache_entry)
+    if center is None:
         return None
 
     return ResolvedTrackLocation(
         label=label,
         provider=provider,
         kind=kind,
-        center=TrackCenter(lat=float(lat), lon=float(lon)),
+        center=center,
     )
 
 

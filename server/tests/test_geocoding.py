@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import gzip
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from server.geocoding import (
     LocationLookupService,
+    default_location_cache_path,
     location_cache_requires_refresh,
     resolve_recording_location,
 )
@@ -29,15 +31,25 @@ SAMPLE_GPX_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 </gpx>"""
 
 
-def sample_recording() -> Recording:
+def sample_recording(lat_offset: float = 0.0, lon_offset: float = 0.0) -> Recording:
     start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
     return Recording(
         locations=[
             Location(
-                time=start, lat=47.0, lon=8.0, ele=405.0, speed_kmh=12.0, hacc=5.0
+                time=start,
+                lat=47.0 + lat_offset,
+                lon=8.0 + lon_offset,
+                ele=405.0,
+                speed_kmh=12.0,
+                hacc=5.0,
             ),
             Location(
-                time=start, lat=47.1, lon=8.1, ele=406.0, speed_kmh=13.0, hacc=5.0
+                time=start,
+                lat=47.1 + lat_offset,
+                lon=8.1 + lon_offset,
+                ele=406.0,
+                speed_kmh=13.0,
+                hacc=5.0,
             ),
         ],
         heart_rates=[],
@@ -146,6 +158,39 @@ class RecordingLocationCacheTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertEqual(len(requests_seen), 1)
 
+    def test_resolve_recording_location_reuses_shared_cache_for_nearby_centers(self):
+        requests_seen = []
+
+        def fetcher(request, _timeout):
+            requests_seen.append(request.full_url)
+            return b'{"elements":[{"type":"relation","id":1,"center":{"lat":47.05,"lon":8.05},"tags":{"name":"Lake Zurich","water":"lake"}}]}'
+
+        service = LocationLookupService(
+            overpass_url="https://overpass.test/api/interpreter",
+            nominatim_url="https://nominatim.test/reverse",
+            fetcher=fetcher,
+        )
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            first_source_path = Path(tempdir) / "2026-05-11T10:00:05.gpx.gz"
+            second_source_path = Path(tempdir) / "2026-05-12T10:00:05.gpx.gz"
+
+            first = resolve_recording_location(
+                first_source_path, sample_recording(), service=service
+            )
+            second = resolve_recording_location(
+                second_source_path,
+                sample_recording(lat_offset=0.01, lon_offset=0.01),
+                service=service,
+            )
+
+            self.assertEqual(first, second)
+            self.assertEqual(len(requests_seen), 1)
+            self.assertEqual(
+                default_location_cache_path(first_source_path),
+                default_location_cache_path(second_source_path),
+            )
+
     def test_resolve_recording_location_caches_failures_for_retry_window(self):
         requests_seen = []
 
@@ -178,6 +223,35 @@ class RecordingLocationCacheTests(unittest.TestCase):
             html_path.write_text("<html></html>", encoding="utf-8")
 
             self.assertTrue(location_cache_requires_refresh(source_path, html_path))
+
+    def test_location_cache_requires_refresh_accepts_nearby_cached_lake(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            source_path = Path(tempdir) / "2026-05-11T10:00:05.gpx.gz"
+            html_path = Path(tempdir) / "2026-05-11T10:00:05.html"
+            cache_path = default_location_cache_path(source_path)
+            source_path.write_bytes(gzip.compress(SAMPLE_GPX_XML))
+            cache_path.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "radius_m": 2000,
+                        "entries": [
+                            {
+                                "status": "resolved",
+                                "checked_at": "2026-05-11T10:00:05+00:00",
+                                "label": "Lake Zurich",
+                                "provider": "overpass",
+                                "kind": "lake",
+                                "center": {"lat": 47.02, "lon": 8.02},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            html_path.write_text("<html></html>", encoding="utf-8")
+
+            self.assertFalse(location_cache_requires_refresh(source_path, html_path))
 
 
 if __name__ == "__main__":

@@ -462,10 +462,7 @@ def recording_html_cache_is_outdated(output_path: Path) -> bool:
 
 
 def recording_cache_paths(source_path: Path) -> tuple[Path, ...]:
-    return (
-        default_html_output_path(source_path),
-        geocoding.default_location_cache_path(source_path),
-    )
+    return (default_html_output_path(source_path),)
 
 
 def delete_recording_cache_files(source_path: Path) -> None:

@@ -1,3 +1,11 @@
+* TODO watch
+** detect start of run and show hr, time in run, distance
+** automatically enable water protect mode
+
+* TODO server
+** add download gpx button
+** 
+
 * Foil
 
 A standalone watchOS app that records a GPS + heart-rate + accelerometer session and

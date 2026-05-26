@@ -36,10 +36,11 @@ struct GPXExporter {
         let fileName = "\(recording.startDate.isoFileTimestamp).gpx.gz"
         let exportURL = documentsDirectory.appendingPathComponent(fileName)
         let tempURL = exportURL.appendingPathExtension("tmp")
+        let formatting = ExportFormattingContext()
 
         let writer = try GzipWriter(writingTo: tempURL)
         do {
-            try writeGPX(for: recording, to: writer, progress: progress)
+            try writeGPX(for: recording, to: writer, formatting: formatting, progress: progress)
             try writer.finalize()
         } catch {
             try? FileManager.default.removeItem(at: tempURL)
@@ -54,7 +55,12 @@ struct GPXExporter {
         return exportURL
     }
 
-    private func writeGPX(for recording: RecordingData, to writer: GzipWriter, progress: ((Double) -> Void)? = nil) throws {
+    private func writeGPX(
+        for recording: RecordingData,
+        to writer: GzipWriter,
+        formatting: ExportFormattingContext,
+        progress: ((Double) -> Void)? = nil
+    ) throws {
         let locations = recording.locations.sorted { $0.timestamp < $1.timestamp }
         let heartRates = recording.heartRates.sorted { $0.timestamp < $1.timestamp }
         let accelerations = recording.accelerations.sorted { $0.timestamp < $1.timestamp }
@@ -68,12 +74,17 @@ struct GPXExporter {
         try writer.write(#"<gpx version="1.1" creator="Foil" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" xmlns:foil="\#(Self.namespace)" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">"# + "\n")
         try writer.write("  <metadata>\n")
         try writer.write("    <name>Foil Run</name>\n")
-        try writer.write("    <time>\(iso8601(recording.startDate))</time>\n")
+        try writer.write("    <time>\(iso8601(recording.startDate, formatting: formatting))</time>\n")
         try writer.write("    <extensions>\n")
-        try writer.write(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2))" start="\#(iso8601(recording.startDate))" end="\#(iso8601(recording.endDate))" locations="\#(locations.count)" heartRates="\#(exportedHeartRateCount)" accelerations="\#(accelerations.count)"/>"# + "\n")
+        try writer.write(#"      <foil:summary distanceMeters="\#(format(recording.distanceMeters, precision: 2, formatting: formatting))" start="\#(iso8601(recording.startDate, formatting: formatting))" end="\#(iso8601(recording.endDate, formatting: formatting))" locations="\#(locations.count)" heartRates="\#(exportedHeartRateCount)" accelerations="\#(accelerations.count)"/>"# + "\n")
         if locations.isEmpty {
             if !accelerations.isEmpty {
-                try writeAccelerationSampleBlock(to: writer, accelerations: accelerations, indent: "      ")
+                try writeAccelerationSampleBlock(
+                    to: writer,
+                    accelerations: accelerations,
+                    indent: "      ",
+                    formatting: formatting
+                )
             }
             progress?(1.0)
         }
@@ -89,6 +100,7 @@ struct GPXExporter {
         var latestHeartRate: HeartRateSample?
         var previousTimestamp = recording.startDate
         let totalLocations = locations.count
+        var lastReportedPercent = -1
 
         for (index, location) in locations.enumerated() {
             let intervalStart = previousTimestamp
@@ -108,11 +120,11 @@ struct GPXExporter {
                 accelerationIndex += 1
             }
 
-            try writer.write(#"      <trkpt lat="\#(format(location.latitude, precision: 8))" lon="\#(format(location.longitude, precision: 8))">"# + "\n")
+            try writer.write(#"      <trkpt lat="\#(format(location.latitude, precision: 8, formatting: formatting))" lon="\#(format(location.longitude, precision: 8, formatting: formatting))">"# + "\n")
             if location.verticalAccuracy >= 0 {
-                try writer.write("        <ele>\(format(location.altitude, precision: 2))</ele>\n")
+                try writer.write("        <ele>\(format(location.altitude, precision: 2, formatting: formatting))</ele>\n")
             }
-            try writer.write("        <time>\(iso8601(location.timestamp))</time>\n")
+            try writer.write("        <time>\(iso8601(location.timestamp, formatting: formatting))</time>\n")
             try writer.write("        <extensions>\n")
 
             if let latestHeartRate {
@@ -121,10 +133,10 @@ struct GPXExporter {
                 try writer.write("          </gpxtpx:TrackPointExtension>\n")
             }
 
-            try writer.write(#"          <foil:samples speedMetersPerSecond="\#(format(max(location.speed, 0), precision: 3))" horizontalAccuracyMeters="\#(format(location.horizontalAccuracy, precision: 2))">"# + "\n")
+            try writer.write(#"          <foil:samples speedMetersPerSecond="\#(format(max(location.speed, 0), precision: 3, formatting: formatting))" horizontalAccuracyMeters="\#(format(location.horizontalAccuracy, precision: 2, formatting: formatting))">"# + "\n")
 
             for acceleration in intervalAccelerations {
-                try writer.write(#"            <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")
+                try writer.write(#"            <foil:acceleration time="\#(iso8601(acceleration.timestamp, formatting: formatting))" x="\#(format(acceleration.x, precision: 6, formatting: formatting))" y="\#(format(acceleration.y, precision: 6, formatting: formatting))" z="\#(format(acceleration.z, precision: 6, formatting: formatting))"/>"# + "\n")
             }
 
             try writer.write("          </foil:samples>\n")
@@ -132,7 +144,12 @@ struct GPXExporter {
             try writer.write("      </trkpt>\n")
 
             previousTimestamp = intervalEnd
-            progress?(Double(index + 1) / Double(totalLocations))
+            let progressValue = Double(index + 1) / Double(totalLocations)
+            let progressPercent = min(100, Int(progressValue * 100))
+            if progressPercent != lastReportedPercent || index == locations.indices.last {
+                lastReportedPercent = progressPercent
+                progress?(progressValue)
+            }
         }
 
         try writer.write("    </trkseg>\n")
@@ -140,10 +157,8 @@ struct GPXExporter {
         try writer.write("</gpx>\n")
     }
 
-    private func iso8601(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+    private func iso8601(_ date: Date, formatting: ExportFormattingContext) -> String {
+        formatting.iso8601Formatter.string(from: date)
     }
 
     private func countExportedHeartRates(
@@ -175,19 +190,31 @@ struct GPXExporter {
     private func writeAccelerationSampleBlock(
         to writer: GzipWriter,
         accelerations: [AccelerationSample],
-        indent: String
+        indent: String,
+        formatting: ExportFormattingContext
     ) throws {
         try writer.write("\(indent)<foil:samples>\n")
 
         for acceleration in accelerations {
-            try writer.write(#"\#(indent)  <foil:acceleration time="\#(iso8601(acceleration.timestamp))" x="\#(format(acceleration.x, precision: 6))" y="\#(format(acceleration.y, precision: 6))" z="\#(format(acceleration.z, precision: 6))"/>"# + "\n")
+            try writer.write(#"\#(indent)  <foil:acceleration time="\#(iso8601(acceleration.timestamp, formatting: formatting))" x="\#(format(acceleration.x, precision: 6, formatting: formatting))" y="\#(format(acceleration.y, precision: 6, formatting: formatting))" z="\#(format(acceleration.z, precision: 6, formatting: formatting))"/>"# + "\n")
         }
 
         try writer.write("\(indent)</foil:samples>\n")
     }
 
-    private func format(_ value: Double, precision: Int) -> String {
-        String(format: "%.\(precision)f", locale: Locale(identifier: "en_US_POSIX"), value)
+    private func format(_ value: Double, precision: Int, formatting: ExportFormattingContext) -> String {
+        String(format: "%.\(precision)f", locale: formatting.locale, value)
+    }
+
+    private final class ExportFormattingContext {
+        let iso8601Formatter: ISO8601DateFormatter
+        let locale = Locale(identifier: "en_US_POSIX")
+
+        init() {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            iso8601Formatter = formatter
+        }
     }
 
     private enum ExportError: LocalizedError {

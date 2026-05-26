@@ -1,7 +1,7 @@
 // ContentView.swift
-// Watch face UI. Displays the live distance counter and latest heart rate, then a
-// Start / Stop button whose label and style track RecordingState. Completion and
-// error messages appear below the button once a recording finishes.
+// Watch face UI. Displays the recording controls and a large live flight readout
+// while recording. Completion and error messages appear below the controls once a
+// recording finishes.
 // After a successful recording an Upload button is shown to send the .gpx.gz to
 // the configured Foil server on the local network.
 import SwiftUI
@@ -14,36 +14,43 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 8) {
-                    Text("Foil")
-                        .font(.headline)
-
-                    VStack(spacing: 2) {
-                        Text(recorder.distanceText)
-                            .font(.system(size: 28, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        Text("distance")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if let heartRateText = recorder.heartRateText {
-                        Text(heartRateText)
-                            .font(.caption)
-                            .monospacedDigit()
-                    }
-
                     switch recorder.state {
                     case .idle, .completed, .failed:
+                        VStack(spacing: 2) {
+                            Text(recorder.distanceText)
+                                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                            Text("distance")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if let heartRateText = recorder.heartRateText {
+                            Text(heartRateText)
+                                .font(.caption)
+                                .monospacedDigit()
+                        }
+
                         Button(action: recorder.start) {
                             Label("Start", systemImage: "play.fill")
                         }
                         .buttonStyle(.borderedProminent)
+
+                        NavigationLink {
+                            UploadBrowserView(model: uploadBrowser)
+                        } label: {
+                            Label("Recordings", systemImage: "tray.full")
+                        }
+                        .buttonStyle(.bordered)
+                        .font(.caption)
 
                     case .requestingAuthorization:
                         ProgressView("Starting")
                             .font(.caption)
 
                     case .recording:
+                        RecordingMetricsView(recorder: recorder)
+
                         Button(role: .destructive, action: recorder.stop) {
                             Label("Stop", systemImage: "stop.fill")
                         }
@@ -61,14 +68,6 @@ struct ContentView: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                     }
-
-                    NavigationLink {
-                        UploadBrowserView(model: uploadBrowser)
-                    } label: {
-                        Label("Recordings", systemImage: "tray.full")
-                    }
-                    .buttonStyle(.bordered)
-                    .font(.caption)
 
                     if let accelerometerWarning = recorder.accelerometerWarning {
                         Text(accelerometerWarning)
@@ -98,6 +97,48 @@ struct ContentView: View {
                 uploadBrowser.refresh()
             }
         }
+    }
+}
+
+private struct RecordingMetricsView: View {
+    @ObservedObject var recorder: WorkoutRecorder
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                MetricReadout(label: "hr", value: recorder.heartRateText ?? "--", size: 20)
+                MetricReadout(label: "time", value: recorder.displayedFlightDurationText, size: 20)
+                MetricReadout(label: "dist", value: recorder.displayedFlightDistanceText, size: 20)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                MetricReadout(label: "total", value: recorder.sessionElapsedText, size: 20)
+                MetricReadout(label: "flight", value: recorder.flightSummaryText, size: 20)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct MetricReadout: View {
+    let label: String
+    let value: String
+    let size: CGFloat
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(value)
+                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

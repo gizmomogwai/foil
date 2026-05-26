@@ -27,7 +27,7 @@ end
 def run_xcodebuild(
   *actions,
   destination: "generic/platform=watchOS",
-  code_signing_allowed: "NO",
+  code_signing_allowed: "NO"
 )
   sh(
     *xcodebuild_command(
@@ -118,7 +118,7 @@ task :run do
   )
   app_info = built_app_info(
     destination: destination,
-    code_signing_allowed: RUN_CODE_SIGNING_ALLOWED
+    code_signing_allowed: "YES",
   )
 
   raise "Built app not found at #{app_info[:app_path]}" unless File.directory?(app_info[:app_path])

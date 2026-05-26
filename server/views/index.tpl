@@ -1,20 +1,21 @@
 % rebase('layout.tpl', title='Foil Recordings', common_style=common_style)
-<h1>🏃 Foil Recordings</h1>
+<h1>🏄‍♂️ Foil Recordings</h1>
 <h2>Recordings</h2>
 <table>
-<thead><tr><th>File</th><th></th><th></th><th></th></tr></thead>
+<thead><tr><th>File</th><th></th><th></th><th></th><th></th></tr></thead>
 <tbody>
 % if recordings:
 %   for file_name in recordings:
 <tr>
   <td><a href="/files/{{quote(file_name)}}">{{file_name}}</a></td>
   <td><a class="btn" href="/files/{{quote(file_name)}}">View</a></td>
-  <td><a class="btn secondary" href="/download/{{quote(file_name)}}">Download</a></td>
+  <td><a class="btn secondary" href="/download/{{quote(file_name)}}">Download .gpx.gz</a></td>
+  <td><a class="btn secondary" href="/download/plain/{{quote(file_name)}}">Download .gpx</a></td>
   <td>{{!render_delete_form(f"/delete/{quote(file_name)}", confirm_message=f"Delete recording {file_name}?")}}</td>
 </tr>
 %   end
 % else:
-<tr><td colspan="4" class="empty">No recordings yet. Upload one below.</td></tr>
+<tr><td colspan="5" class="empty">No recordings yet. Upload one below.</td></tr>
 % end
 </tbody>
 </table>

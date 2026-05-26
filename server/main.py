@@ -9,7 +9,7 @@ import json
 import logging
 from pathlib import Path
 from socketserver import ThreadingMixIn
-from typing import Callable
+from typing import Callable, Iterable
 from urllib.parse import quote, unquote
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
@@ -188,6 +188,20 @@ def create_app(state: AppState) -> Bottle:
             content_type="text/plain; charset=utf-8",
         )
 
+    @app.get("/download/plain/<raw_name:path>")
+    def download_recording_plain(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        safe_name, path = resolved
+        return download_response(
+            safe_name=plain_recording_download_name(safe_name),
+            body=iter_file_chunks(path),
+            content_type="application/gpx+xml; charset=utf-8",
+            content_encoding="gzip",
+        )
+
     @app.get("/download/<raw_name:path>")
     def download_recording(raw_name: str) -> HTTPResponse:
         resolved = resolve_recording_path(state, raw_name)
@@ -337,6 +351,10 @@ def is_recording_file_name(name: str) -> bool:
     return stem != name and is_iso_file_timestamp(stem)
 
 
+def plain_recording_download_name(name: str) -> str:
+    return name.removesuffix(".gz")
+
+
 def list_error_reports(directory: Path) -> list[str]:
     files = [
         path.name
@@ -451,16 +469,33 @@ def json_response(payload: dict[str, object]) -> HTTPResponse:
 
 
 def download_response(
-    *, safe_name: str, body: bytes, content_type: str
+    *,
+    safe_name: str,
+    body: bytes | Iterable[bytes],
+    content_type: str,
+    content_encoding: str | None = None,
 ) -> HTTPResponse:
+    headers = {
+        "Content-Type": content_type,
+        "Content-Disposition": f'attachment; filename="{safe_name}"',
+    }
+    if content_encoding is not None:
+        headers["Content-Encoding"] = content_encoding
+
     return HTTPResponse(
         body=body,
         status=HTTPStatus.OK.value,
-        headers={
-            "Content-Type": content_type,
-            "Content-Disposition": f'attachment; filename="{safe_name}"',
-        },
+        headers=headers,
     )
+
+
+def iter_file_chunks(path: Path, chunk_size: int = 64 * 1024) -> Iterable[bytes]:
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                return
+            yield chunk
 
 
 def redirect_home() -> HTTPResponse:

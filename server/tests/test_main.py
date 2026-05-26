@@ -136,6 +136,8 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn('data-theme="zenburn"', html)
         self.assertIn("--zenburn-bg:#3f3f3f", html)
         self.assertIn("2026-05-11T10:00:05.gpx.gz", html)
+        self.assertIn(f'/download/{quote(middle_name)}', html)
+        self.assertIn(f'/download/plain/{quote(middle_name)}', html)
         self.assertIn(f'/errors/{quote("2026-05-06T08:21:35-error.txt")}', html)
         self.assertIn(f'action="/delete/{quote(oldest_name)}"', html)
         self.assertIn(f"Delete recording {oldest_name}?", html)
@@ -304,6 +306,24 @@ class FoilAppTests(unittest.TestCase):
 
         self.assertEqual(status, "200 OK")
         self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+        self.assertEqual(body, payload)
+
+    def test_plain_recording_download_streams_gzip_encoded_gpx(self):
+        name = "2026-05-11T10:00:05.gpx.gz"
+        payload = gzip.compress(SAMPLE_GPX_XML)
+        (self.uploads_dir / name).write_bytes(payload)
+
+        status, headers, body = call_app(
+            self.app, method="GET", path=f"/download/plain/{name}"
+        )
+
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(headers["Content-Type"], "application/gpx+xml; charset=utf-8")
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertEqual(
+            headers["Content-Disposition"],
+            'attachment; filename="2026-05-11T10:00:05.gpx"',
+        )
         self.assertEqual(body, payload)
 
     def test_delete_recording_removes_gpx_and_html_but_keeps_shared_location_cache(

@@ -6,6 +6,7 @@ import unittest
 from bokeh.models import DataTable, Div, HoverTool, Toggle
 from bokeh.models.layouts import Column, Row
 
+from server import zenburn
 from server.geocoding import ResolvedTrackLocation
 from server.gpx import Acceleration, HeartRate, Location, Recording
 from server.gpx import TrackCenter
@@ -122,11 +123,30 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         self.assertIn("time_range.start = effectiveStartMs;", run_table_callback)
         self.assertIn("time_range.end = effectiveEndMs;", run_table_callback)
         self.assertIn("let hasRunSelection = false;", run_table_callback)
+        self.assertIn("if (!hasRunSelection) {", run_table_callback)
+        self.assertIn("next[key] = [...source[key]];", run_table_callback)
+        self.assertIn("const source = pump_count_full_source.data;", run_table_callback)
+        self.assertNotIn("map_x_range.start = fullMapXStart;", run_table_callback)
+        self.assertNotIn("map_x_range.end = fullMapXEnd;", run_table_callback)
+        self.assertNotIn("map_y_range.start = fullMapYStart;", run_table_callback)
+        self.assertNotIn("map_y_range.end = fullMapYEnd;", run_table_callback)
         self.assertIn("next.x.push(effectiveStartMs);", run_table_callback)
         self.assertIn("next.x.push(eventTime);", run_table_callback)
         self.assertIn("next.x.push(effectiveEndMs);", run_table_callback)
         self.assertNotIn("new Date(", run_table_callback)
         self.assertEqual(layout.children[2].title.text, "Track Map")
+        map_overlay_renderers = [
+            renderer
+            for renderer in layout.children[2].renderers
+            if getattr(getattr(renderer, "glyph", None), "line_color", None)
+            == zenburn.YELLOW
+        ]
+        self.assertTrue(
+            any(
+                len(renderer.data_source.data["x"]) == len(recording.locations)
+                for renderer in map_overlay_renderers
+            )
+        )
         self.assertIsInstance(layout.children[3], Row)
         self.assertEqual(
             [child.label for child in layout.children[3].children],
@@ -162,6 +182,18 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         self.assertEqual(
             layout.children[6].children[1].title.text,
             "Speed   ·   click to set reference time and map marker",
+        )
+        speed_overlay_renderers = [
+            renderer
+            for renderer in layout.children[6].children[1].renderers
+            if getattr(getattr(renderer, "glyph", None), "line_color", None)
+            == zenburn.YELLOW
+        ]
+        self.assertTrue(
+            any(
+                len(renderer.data_source.data["x"]) == len(recording.locations)
+                for renderer in speed_overlay_renderers
+            )
         )
         speed_legend_labels = [
             item.label["value"]

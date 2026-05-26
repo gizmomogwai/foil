@@ -276,6 +276,7 @@ def build_recording_layout(
     pump_times_all: list[datetime] = []
     run_overlay_specs: list[tuple[ColumnDataSource, ColumnDataSource, str]] = []
     pump_events_source = None
+    pump_count_full_source = None
     pump_count_selected_source = None
     pump_cadence_full_source = None
     pump_cadence_selected_source = None
@@ -324,8 +325,8 @@ def build_recording_layout(
         time_plots.append(plot)
         bucket.append(plot)
 
-    def _empty_like(source: ColumnDataSource) -> dict[str, list]:
-        return {key: [] for key in source.data}
+    def _copy_source_data(source: ColumnDataSource) -> dict[str, list]:
+        return {key: list(value) for key, value in source.data.items()}
 
     def _add_overlay(
         plot,
@@ -339,7 +340,7 @@ def build_recording_layout(
         marker: str = "circle",
         scatter_line_color: str | None = zenburn.INK,
     ) -> ColumnDataSource:
-        overlay_source = ColumnDataSource(data=_empty_like(source))
+        overlay_source = ColumnDataSource(data=_copy_source_data(source))
         if line_width is not None:
             plot.line(
                 "x",
@@ -550,10 +551,10 @@ def build_recording_layout(
         if len(pump_idx):
             step_times = [times[0]] + [times[index] for index in pump_idx] + [times[-1]]
             step_values = [0] + list(range(1, len(pump_idx) + 1)) + [len(pump_idx)]
-            source = _make_source(step_times, y=step_values)
+            pump_count_full_source = _make_source(step_times, y=step_values)
             plot = _make_fig("Accumulated Pumps", "pumps")
             pump_count_selected_source = ColumnDataSource(
-                data={key: list(value) for key, value in source.data.items()}
+                data=_copy_source_data(pump_count_full_source)
             )
             plot.step(
                 "x",
@@ -574,10 +575,7 @@ def build_recording_layout(
             rate_ppm = rate_raw * fs * 60
             pump_cadence_full_source = _make_source(times, y=rate_ppm.tolist())
             pump_cadence_selected_source = ColumnDataSource(
-                data={
-                    key: list(value)
-                    for key, value in pump_cadence_full_source.data.items()
-                }
+                data=_copy_source_data(pump_cadence_full_source)
             )
             plot = _make_fig("Pump Cadence", "pumps / min")
             plot.line(
@@ -699,7 +697,11 @@ def build_recording_layout(
                     for (const key in source) {{
                         next[key] = [];
                     }}
-                    if (hasRunSelection) {{
+                    if (!hasRunSelection) {{
+                        for (const key in source) {{
+                            next[key] = [...source[key]];
+                        }}
+                    }} else {{
                         const times = source['{time_field}'];
                         for (let row = 0; row < times.length; row++) {{
                             if (times[row] >= effectiveStartMs && times[row] <= effectiveEndMs) {{
@@ -713,31 +715,45 @@ def build_recording_layout(
                     overlay_source_{index}.change.emit();
                 }}
                 """)
-        if pump_events_source is not None and pump_count_selected_source is not None:
+        if (
+            pump_events_source is not None
+            and pump_count_full_source is not None
+            and pump_count_selected_source is not None
+        ):
             run_callback_args["pump_events_source"] = pump_events_source
+            run_callback_args["pump_count_full_source"] = pump_count_full_source
             run_callback_args["pump_count_selected_source"] = pump_count_selected_source
             run_callback_parts.append("""
                 {
-                    const next = {x: [], xms: [], y: []};
-                    next.x.push(effectiveStartMs);
-                    next.xms.push(effectiveStartMs);
-                    next.y.push(0);
-
-                    let count = 0;
-                    const eventTimes = pump_events_source.data.xms;
-                    for (let row = 0; row < eventTimes.length; row++) {
-                        const eventTime = eventTimes[row];
-                        if (eventTime >= effectiveStartMs && eventTime <= effectiveEndMs) {
-                            count += 1;
-                            next.x.push(eventTime);
-                            next.xms.push(eventTime);
-                            next.y.push(count);
+                    let next;
+                    if (!hasRunSelection) {
+                        next = {};
+                        const source = pump_count_full_source.data;
+                        for (const key in source) {
+                            next[key] = [...source[key]];
                         }
-                    }
+                    } else {
+                        next = {x: [], xms: [], y: []};
+                        next.x.push(effectiveStartMs);
+                        next.xms.push(effectiveStartMs);
+                        next.y.push(0);
 
-                    next.x.push(effectiveEndMs);
-                    next.xms.push(effectiveEndMs);
-                    next.y.push(count);
+                        let count = 0;
+                        const eventTimes = pump_events_source.data.xms;
+                        for (let row = 0; row < eventTimes.length; row++) {
+                            const eventTime = eventTimes[row];
+                            if (eventTime >= effectiveStartMs && eventTime <= effectiveEndMs) {
+                                count += 1;
+                                next.x.push(eventTime);
+                                next.xms.push(eventTime);
+                                next.y.push(count);
+                            }
+                        }
+
+                        next.x.push(effectiveEndMs);
+                        next.xms.push(effectiveEndMs);
+                        next.y.push(count);
+                    }
                     pump_count_selected_source.data = next;
                     pump_count_selected_source.change.emit();
                 }
@@ -757,11 +773,17 @@ def build_recording_layout(
                     for (const key in source) {
                         next[key] = [];
                     }
-                    const times = source.xms;
-                    for (let row = 0; row < times.length; row++) {
-                        if (times[row] >= effectiveStartMs && times[row] <= effectiveEndMs) {
-                            for (const key in source) {
-                                next[key].push(source[key][row]);
+                    if (!hasRunSelection) {
+                        for (const key in source) {
+                            next[key] = [...source[key]];
+                        }
+                    } else {
+                        const times = source.xms;
+                        for (let row = 0; row < times.length; row++) {
+                            if (times[row] >= effectiveStartMs && times[row] <= effectiveEndMs) {
+                                for (const key in source) {
+                                    next[key].push(source[key][row]);
+                                }
                             }
                         }
                     }

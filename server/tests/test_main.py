@@ -43,6 +43,7 @@ SAMPLE_TRACK_LOCATION = ResolvedTrackLocation(
     kind="lake",
     center=TrackCenter(lat=47.0, lon=8.0),
 )
+APP_GIT_DESCRIBE = "v0.0.0-19-g47dd767"
 
 
 def call_app(app, *, method: str, path: str, body: bytes = b"", content_type: str = ""):
@@ -99,7 +100,9 @@ class FoilAppTests(unittest.TestCase):
         self.error_reports_dir.mkdir()
         self.app = create_app(
             AppState(
-                uploads_dir=self.uploads_dir, error_reports_dir=self.error_reports_dir
+                uploads_dir=self.uploads_dir,
+                error_reports_dir=self.error_reports_dir,
+                app_git_describe=APP_GIT_DESCRIBE,
             )
         )
 
@@ -135,6 +138,7 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("2026-05-06T08:21:35-error.txt", html)
         self.assertIn('data-theme="zenburn"', html)
         self.assertIn("--zenburn-bg:#3f3f3f", html)
+        self.assertIn(f"Foil app version: {APP_GIT_DESCRIBE}", html)
         self.assertIn("2026-05-11T10:00:05.gpx.gz", html)
         self.assertIn(f'/download/{quote(middle_name)}', html)
         self.assertIn(f'/download/plain/{quote(middle_name)}', html)
@@ -192,6 +196,7 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("tile.openstreetmap.org", html)
         self.assertIn("Location", html)
         self.assertIn("Lake Zurich", html)
+        self.assertIn(f"Foil app version: {APP_GIT_DESCRIBE}", html)
         self.assertTrue((self.uploads_dir / "2026-05-11T10:00:05.html").exists())
 
     def test_files_endpoint_refreshes_cached_html_without_map_marker(self):
@@ -226,6 +231,7 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("tile.openstreetmap.org", html)
         self.assertIn("Location", html)
         self.assertIn("Lake Zurich", html)
+        self.assertIn(f"Foil app version: {APP_GIT_DESCRIBE}", html)
 
     def test_upload_accepts_gpx_gz(self):
         body, content_type = make_multipart(
@@ -294,6 +300,7 @@ class FoilAppTests(unittest.TestCase):
         self.assertIn("boom", html)
         self.assertIn("stack trace", html)
         self.assertIn(f"/download/error-report/{quote(name)}", html)
+        self.assertIn(f"Foil app version: {APP_GIT_DESCRIBE}", html)
 
     def test_error_report_download_returns_plain_text(self):
         name = "2026-05-06T08:21:35-error.txt"

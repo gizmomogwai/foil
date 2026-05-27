@@ -18,3 +18,4 @@ data/*.html
 **/__pycache__/
 *.py[cod]
 server/.venv/
+.derived-data/

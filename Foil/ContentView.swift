@@ -96,6 +96,16 @@ struct ContentView: View {
             .onChange(of: recorder.errorMessage) {
                 uploadBrowser.refresh()
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        AboutView()
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("About")
+                }
+            }
         }
     }
 }

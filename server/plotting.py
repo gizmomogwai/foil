@@ -89,6 +89,11 @@ RECORDING_HTML_VERSION_MARKER = (
 )
 
 
+def recording_html_git_describe_marker(app_git_describe: str) -> str:
+    value = escape((app_git_describe or "").strip() or "unknown")
+    return f'<meta name="foil-app-git-describe" content="{value}">'
+
+
 @dataclass(slots=True, frozen=True)
 class RunSummary:
     start: datetime
@@ -170,6 +175,7 @@ def write_recording_html(
     source_path: Path,
     output_path: Path | None = None,
     title: str | None = None,
+    app_git_describe: str = "unknown",
 ) -> tuple[Path, PlotSummary]:
     source_path = Path(source_path)
     recording = load_recording(source_path)
@@ -181,6 +187,7 @@ def write_recording_html(
         title=title or source_path.name,
         recording_name=source_path.name,
         resolved_location=resolved_location,
+        app_git_describe=app_git_describe,
     )
     return output_path, summary
 
@@ -192,23 +199,40 @@ def save_recording_html(
     title: str,
     recording_name: str,
     resolved_location: geocoding.ResolvedTrackLocation | None = None,
+    app_git_describe: str = "unknown",
 ) -> PlotSummary:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     layout, summary = build_recording_layout(
         recording, resolved_location=resolved_location
     )
     html = file_html(layout, resources=CDN, title=title, theme=ZENBURN_THEME)
-    html = _decorate_recording_html(html, title, recording_name)
+    html = _decorate_recording_html(
+        html,
+        title,
+        recording_name,
+        app_git_describe=app_git_describe,
+    )
     output_path.write_text(html, encoding="utf-8")
     return summary
 
 
-def _decorate_recording_html(html: str, title: str, recording_name: str) -> str:
+def _decorate_recording_html(
+    html: str,
+    title: str,
+    recording_name: str,
+    *,
+    app_git_describe: str,
+) -> str:
     safe_title = escape(title)
     cache_action = f"/delete/cache/{quote(recording_name)}"
+    safe_footer_version = escape((app_git_describe or "").strip() or "unknown")
     html = html.replace(
         "</head>",
-        f"  {RECORDING_HTML_VERSION_MARKER}\n  {RECORDING_PAGE_STYLE}\n</head>",
+        "  "
+        + RECORDING_HTML_VERSION_MARKER
+        + "\n  "
+        + recording_html_git_describe_marker(app_git_describe)
+        + f"\n  {RECORDING_PAGE_STYLE}\n</head>",
         1,
     )
     html = html.replace(
@@ -231,7 +255,15 @@ def _decorate_recording_html(html: str, title: str, recording_name: str) -> str:
         ),
         1,
     )
-    return html.replace("</body>", "    </div>\n  </body>", 1)
+    return html.replace(
+        "</body>",
+        (
+            f'      <footer class="foil-page-footer"><code>Foil app version: {safe_footer_version}</code></footer>\n'
+            "    </div>\n"
+            "  </body>"
+        ),
+        1,
+    )
 
 
 def build_recording_layout(

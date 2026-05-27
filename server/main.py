@@ -7,6 +7,7 @@ from html import escape
 from http import HTTPStatus
 import json
 import logging
+import subprocess
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Callable, Iterable
@@ -27,6 +28,7 @@ VIEWS_DIR = Path(__file__).with_name("views")
 class AppState:
     uploads_dir: Path
     error_reports_dir: Path
+    app_git_describe: str
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
@@ -45,6 +47,7 @@ def create_app(state: AppState) -> Bottle:
                 error_reports=list_error_reports(state.error_reports_dir),
                 quote=quote,
                 render_delete_form=render_delete_form,
+                app_git_describe=state.app_git_describe,
             )
         )
 
@@ -133,12 +136,15 @@ def create_app(state: AppState) -> Bottle:
                 Path(gpx.__file__),
                 Path(geocoding.__file__),
             )
-            or recording_html_cache_is_outdated(html_path)
+            or recording_html_cache_is_outdated(html_path, state.app_git_describe)
             or geocoding.location_cache_requires_refresh(source_path, html_path)
         ):
             try:
                 write_recording_html(
-                    source_path, output_path=html_path, title=source_path.name
+                    source_path,
+                    output_path=html_path,
+                    title=source_path.name,
+                    app_git_describe=state.app_git_describe,
                 )
             except (OSError, ValueError) as exc:
                 return text_response(
@@ -166,7 +172,9 @@ def create_app(state: AppState) -> Bottle:
                 HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}"
             )
 
-        return html_response(render_error_report(safe_name, content))
+        return html_response(
+            render_error_report(safe_name, content, state.app_git_describe)
+        )
 
     @app.get("/download/error-report/<raw_name:path>")
     def download_error_report(raw_name: str) -> HTTPResponse:
@@ -245,12 +253,13 @@ def create_app(state: AppState) -> Bottle:
     return app
 
 
-def render_error_report(file_name: str, content: str) -> str:
+def render_error_report(file_name: str, content: str, app_git_describe: str) -> str:
     return render_template(
         "error_report.tpl",
         file_name=file_name,
         content=content,
         download_url=f"/download/error-report/{quote(file_name)}",
+        app_git_describe=app_git_describe,
     )
 
 
@@ -259,8 +268,39 @@ def render_template(template_name: str, **kwargs) -> str:
         template_name,
         template_lookup=[str(VIEWS_DIR)],
         common_style=zenburn.COMMON_STYLE,
+        footer_version_label=footer_version_label(kwargs.pop("app_git_describe", None)),
         **kwargs,
     )
+
+
+def footer_version_label(app_git_describe: str | None) -> str:
+    value = (app_git_describe or "").strip() or "unknown"
+    return f"Foil app version: {value}"
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def app_git_describe() -> str:
+    try:
+        result = subprocess.run(
+            ["git", "describe", "--dirty", "--always", "--long"],
+            cwd=repo_root(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        LOGGER.warning("Git describe failed: %s", exc)
+        return "unknown"
+
+    value = result.stdout.strip()
+    if value:
+        return value
+
+    LOGGER.warning("Git describe returned empty output")
+    return "unknown"
 
 
 def render_delete_form(action: str, confirm_message: str | None = None) -> str:
@@ -421,7 +461,7 @@ def is_stale(output_path: Path, *inputs: Path) -> bool:
     return any(path.exists() and path.stat().st_mtime > output_mtime for path in inputs)
 
 
-def recording_html_cache_is_outdated(output_path: Path) -> bool:
+def recording_html_cache_is_outdated(output_path: Path, app_git_describe: str) -> bool:
     if not output_path.exists():
         return True
 
@@ -431,7 +471,10 @@ def recording_html_cache_is_outdated(output_path: Path) -> bool:
     except OSError:
         return True
 
-    return plotting.RECORDING_HTML_VERSION_MARKER not in head
+    return (
+        plotting.RECORDING_HTML_VERSION_MARKER not in head
+        or plotting.recording_html_git_describe_marker(app_git_describe) not in head
+    )
 
 
 def recording_cache_paths(source_path: Path) -> tuple[Path, ...]:
@@ -532,9 +575,11 @@ def main() -> int:
     state = AppState(
         uploads_dir=uploads_dir.resolve(),
         error_reports_dir=error_reports_dir.resolve(),
+        app_git_describe=app_git_describe(),
     )
     LOGGER.info("Uploads directory: %s", state.uploads_dir)
     LOGGER.info("Error reports directory: %s", state.error_reports_dir)
+    LOGGER.info("Foil app version: %s", state.app_git_describe)
 
     app = create_app(state)
     with make_server(

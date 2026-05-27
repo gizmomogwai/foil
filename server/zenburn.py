@@ -73,6 +73,7 @@ button:hover{{background:var(--zenburn-primary-hover)}}
 pre{{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--zenburn-surface-alt);border:1px solid var(--zenburn-border);border-radius:8px;padding:12px}}
 code{{padding:0.1em 0.35em;background:var(--zenburn-grid);border-radius:4px;color:var(--zenburn-highlight)}}
 .note{{color:var(--zenburn-muted)}}
+.footer-note{{margin:24px 0 0;color:var(--zenburn-muted);font-size:0.78rem}}
 </style>"""
 
 RECORDING_PAGE_STYLE = f"""<style>
@@ -89,6 +90,7 @@ body[data-theme="{THEME_NAME}"].foil-recording-page{{font-family:system-ui,sans-
 .foil-page-action:hover{{background:var(--zenburn-grid);color:var(--zenburn-highlight)}}
 .foil-page-action-danger{{background:var(--zenburn-danger);border-color:#bc7f7f;color:var(--zenburn-ink)}}
 .foil-page-action-danger:hover{{background:var(--zenburn-danger-hover);color:var(--zenburn-ink)}}
+.foil-page-footer{{margin:24px 0 0;color:var(--zenburn-muted);font-size:0.78rem}}
 div[data-root-id]{{display:block !important}}
 </style>"""
 

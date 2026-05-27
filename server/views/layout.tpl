@@ -8,5 +8,6 @@
 </head>
 <body data-theme="zenburn">
 {{!base}}
+<footer class="footer-note"><code>{{footer_version_label}}</code></footer>
 </body>
 </html>

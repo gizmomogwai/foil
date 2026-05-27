@@ -77,14 +77,14 @@ curl -X POST http://foil.local:8080/upload/error-report \
 ## Installing on Raspberry Pi
 
 ```bash
-# 1. Copy the Python server directory
-rsync -av server/ pi@foil.local:/tmp/foil-server/
+# 1. Copy full repo checkout so `git describe` can resolve Foil app version
+rsync -av --exclude '.derived-data' ./ pi@foil.local:/tmp/foil/
 
 # 2. Create user and directories
 ssh pi@foil.local
 sudo useradd -r -s /bin/false foil
-sudo mkdir -p /opt/foil/server /opt/foil/uploads
-sudo cp -R /tmp/foil-server/. /opt/foil/server/
+sudo mkdir -p /opt/foil/uploads
+sudo cp -R /tmp/foil/. /opt/foil/
 sudo python3 -m venv /opt/foil/server/.venv
 sudo /opt/foil/server/.venv/bin/pip install -r /opt/foil/server/requirements.txt
 sudo chown -R foil:foil /opt/foil
@@ -99,7 +99,7 @@ sudo systemctl start foil-server
 sudo systemctl status foil-server
 ```
 
-The server listens on port **8080**, stores recordings under `/opt/foil/uploads`, and stores error reports under `/opt/foil/uploads/error-reports`.
+The server listens on port **8080**, stores recordings under `/opt/foil/uploads`, stores error reports under `/opt/foil/uploads/error-reports`, and expects `/opt/foil` to remain a git checkout so page footers can show `git describe --dirty --always --long`.
 
 ## Configuration
 

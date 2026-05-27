@@ -15,6 +15,8 @@
 		0F0000010000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000018 /* Assets.xcassets */; };
 		0F0000010000000000000007 /* UploadBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0000010000000000000019 /* UploadBrowserView.swift */; };
 		0F0000010000000000000008 /* CapturedFoilError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F000001000000000000001A /* CapturedFoilError.swift */; };
+		0F0000010000000000000009 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F000001000000000000001B /* AboutView.swift */; };
+		0F000001000000000000000A /* AppVersionInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F000001000000000000001C /* AppVersionInfo.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,6 +31,8 @@
 		0F0000010000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0F0000010000000000000019 /* UploadBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadBrowserView.swift; sourceTree = "<group>"; };
 		0F000001000000000000001A /* CapturedFoilError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturedFoilError.swift; sourceTree = "<group>"; };
+		0F000001000000000000001B /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		0F000001000000000000001C /* AppVersionInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersionInfo.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,6 +64,8 @@
 				0F0000010000000000000015 /* GPXExporter.swift */,
 				0F0000010000000000000019 /* UploadBrowserView.swift */,
 				0F000001000000000000001A /* CapturedFoilError.swift */,
+				0F000001000000000000001B /* AboutView.swift */,
+				0F000001000000000000001C /* AppVersionInfo.swift */,
 				0F0000010000000000000016 /* Info.plist */,
 				0F0000010000000000000017 /* Foil.entitlements */,
 				0F0000010000000000000018 /* Assets.xcassets */,
@@ -84,6 +90,7 @@
 			buildPhases = (
 				0F0000010000000000000050 /* Sources */,
 				0F0000010000000000000020 /* Frameworks */,
+				0F0000010000000000000052 /* Generate Git Describe Resource */,
 				0F0000010000000000000051 /* Resources */,
 			);
 			buildRules = (
@@ -139,6 +146,28 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		0F0000010000000000000052 /* Generate Git Describe Resource */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Generate Git Describe Resource";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/foil-git-describe.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nOUTPUT_PATH=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/foil-git-describe.txt\"\nmkdir -p \"$(dirname \"$OUTPUT_PATH\")\"\nREPO_ROOT=\"$SRCROOT\"\nif VALUE=$(git -C \"$REPO_ROOT\" describe --dirty --always --long 2>/dev/null); then\n  printf '%s\\n' \"$VALUE\" > \"$OUTPUT_PATH\"\nelse\n  printf 'unknown\\n' > \"$OUTPUT_PATH\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		0F0000010000000000000050 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -151,6 +180,8 @@
 				0F0000010000000000000005 /* GPXExporter.swift in Sources */,
 				0F0000010000000000000007 /* UploadBrowserView.swift in Sources */,
 				0F0000010000000000000008 /* CapturedFoilError.swift in Sources */,
+				0F0000010000000000000009 /* AboutView.swift in Sources */,
+				0F000001000000000000000A /* AppVersionInfo.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

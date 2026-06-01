@@ -372,31 +372,28 @@ private final class FoilFileUploader {
         kind: LocalDocumentFileKind,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
-        let boundary = "Boundary-\(UUID().uuidString)"
         var request = URLRequest(url: uploadEndpoint(for: kind))
         request.httpMethod = "POST"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue(mimeType(for: kind), forHTTPHeaderField: "Content-Type")
+        // Provide filename for raw POST uploads so server can validate and store file
+        request.setValue(fileURL.lastPathComponent, forHTTPHeaderField: "X-Filename")
 
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let body = try self.makeMultipartBody(boundary: boundary, fileURL: fileURL, kind: kind)
-                let task = URLSession.shared.uploadTask(with: request, from: body) { _, response, error in
-                    if let error {
-                        completion(.failure(error))
-                        return
-                    }
-
-                    let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if (200...399).contains(statusCode) {
-                        completion(.success(()))
-                    } else {
-                        completion(.failure(UploadError.serverResponse(statusCode)))
-                    }
+            // Stream file from disk to avoid loading into memory and ensure Content-Length is set.
+            let task = URLSession.shared.uploadTask(with: request, fromFile: fileURL) { _, response, error in
+                if let error {
+                    completion(.failure(error))
+                    return
                 }
-                task.resume()
-            } catch {
-                completion(.failure(error))
+
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if (200...399).contains(statusCode) {
+                    completion(.success(()))
+                } else {
+                    completion(.failure(UploadError.serverResponse(statusCode)))
+                }
             }
+            task.resume()
         }
     }
 
@@ -413,25 +410,8 @@ private final class FoilFileUploader {
         case .recording:
             return "application/gzip"
         case .errorReport:
-            return "text/plain"
+            return "text/plain; charset=utf-8"
         }
-    }
-
-    private func makeMultipartBody(
-        boundary: String,
-        fileURL: URL,
-        kind: LocalDocumentFileKind
-    ) throws -> Data {
-        let fileData = try Data(contentsOf: fileURL)
-        let filename = fileURL.lastPathComponent
-
-        var body = Data()
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(mimeType(for: kind))\r\n\r\n".data(using: .utf8)!)
-        body.append(fileData)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        return body
     }
 
     private enum UploadError: LocalizedError {

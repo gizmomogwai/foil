@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Xcode user state
+*.xcuserstate
+
+# Rust build artifacts
+server/target/
+
+# Server runtime data (uploaded files)
+server/uploads/
+
+# Generated HTML visualisations
+data/*.html
+
+# Python caches / virtualenvs
+**/__pycache__/
+*.py[cod]
+server/.venv/
+.derived-data/

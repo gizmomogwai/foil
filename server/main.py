@@ -8,6 +8,7 @@ from http import HTTPStatus
 import json
 import logging
 import subprocess
+import tempfile
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Callable, Iterable
@@ -35,8 +36,39 @@ class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
 
+class LoggingWSGIRequestHandler(WSGIRequestHandler):
+    """WSGIRequestHandler that logs request start and low-level errors.
+
+    Logs client addr at start of handling. Catches OSError during
+    request processing to ensure client addr appears in logs when
+    socket errors occur before WSGI app invoked.
+    """
+
+    def handle(self) -> None:
+        # Log client address at start of request handling
+        try:
+            host, port = self.client_address
+            LOGGER.info("Request start from %s:%s", host, port)
+        except Exception:
+            LOGGER.info("Request start from unknown client")
+        try:
+            super().handle()
+        except OSError:
+            try:
+                host, port = self.client_address
+                LOGGER.exception("Request processing error from %s:%s", host, port)
+            except Exception:
+                LOGGER.exception("Request processing error from unknown client")
+            # Swallow OSError to avoid noisy traceback when client disconnects
+            return
+
+
 def create_app(state: AppState) -> Bottle:
     app = Bottle()
+
+    @app.hook("before_request")
+    def log_request_start():
+        LOGGER.info("%s %s", request.method, request.path)
 
     @app.get("/")
     def index() -> HTTPResponse:
@@ -322,30 +354,87 @@ def save_upload(
     is_valid_name: Callable[[str], bool],
 ) -> HTTPResponse:
     content_type = request.environ.get("CONTENT_TYPE", "")
-    if not content_type.startswith("multipart/form-data"):
-        return text_response(HTTPStatus.BAD_REQUEST, "Expected multipart/form-data")
 
-    upload = request.files.get("file")
-    if upload is None:
-        return text_response(HTTPStatus.BAD_REQUEST, "No file field found")
+    def _stream_to_dest(file_like, dest_path: Path, expected_length: int | None = None) -> int:
+        """Stream file_like to temp file in destination_dir, then atomically replace dest_path.
 
-    raw_name = getattr(upload, "raw_filename", None) or upload.filename
-    safe_name = Path(raw_name or fallback_name).name or fallback_name
-    if not is_valid_name(safe_name):
-        return text_response(HTTPStatus.BAD_REQUEST, invalid_message)
+        Returns bytes written. Raises ValueError if expected_length given but not met.
+        """
+        with tempfile.NamedTemporaryFile(dir=destination_dir, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            written = 0
+            while True:
+                to_read = 64 * 1024
+                if expected_length is not None:
+                    remaining = expected_length - written
+                    if remaining <= 0:
+                        break
+                    to_read = min(to_read, remaining)
+                chunk = file_like.read(to_read)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+                written += len(chunk)
+                if expected_length is not None and written >= expected_length:
+                    break
+        if expected_length is not None and written != expected_length:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+            raise ValueError("Incomplete upload")
+        tmp_path.replace(dest_path)
+        return written
 
-    try:
-        body = upload.file.read()
-    except OSError as exc:
-        return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+    is_multipart = content_type.startswith("multipart/form-data")
 
-    destination = destination_dir / safe_name
-    try:
-        destination.write_bytes(body)
-    except OSError as exc:
-        return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Write failed: {exc}")
+    if is_multipart:
+        upload = request.files.get("file")
+        if upload is None:
+            return text_response(HTTPStatus.BAD_REQUEST, "No file field found")
 
-    LOGGER.info("Uploaded %s %s (%s bytes)", upload_label, safe_name, len(body))
+        raw_name = getattr(upload, "raw_filename", None) or upload.filename
+        safe_name = Path(raw_name or fallback_name).name or fallback_name
+        if not is_valid_name(safe_name):
+            return text_response(HTTPStatus.BAD_REQUEST, invalid_message)
+
+        destination = destination_dir / safe_name
+        try:
+            bytes_written = _stream_to_dest(upload.file, destination, None)
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+        except ValueError as exc:
+            return text_response(HTTPStatus.BAD_REQUEST, str(exc))
+
+    else:
+        # Non-multipart uploads (watch, curl without -F) send raw body.
+        # Allow client to provide filename via X-Filename or X-File-Name header.
+        content_length = None
+        cl = request.environ.get("CONTENT_LENGTH")
+        if cl:
+            try:
+                content_length = int(cl)
+            except Exception:
+                content_length = None
+
+        raw_name = request.headers.get("X-Filename") or request.headers.get("X-File-Name")
+        safe_name = Path(raw_name or fallback_name).name or fallback_name
+        if not is_valid_name(safe_name):
+            return text_response(HTTPStatus.BAD_REQUEST, invalid_message)
+
+        destination = destination_dir / safe_name
+        try:
+            bytes_written = _stream_to_dest(request.body, destination, content_length)
+        except OSError as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Read failed: {exc}")
+        except ValueError as exc:
+            return text_response(HTTPStatus.BAD_REQUEST, str(exc))
+
+    if is_multipart:
+        LOGGER.info("Uploaded %s %s (%s bytes)", upload_label, safe_name, bytes_written)
+    else:
+        LOGGER.info("Uploaded %s %s (%s bytes) via raw body", upload_label, safe_name, bytes_written)
+
     return redirect_home()
 
 
@@ -587,7 +676,7 @@ def main() -> int:
         args.port,
         app,
         server_class=ThreadingWSGIServer,
-        handler_class=WSGIRequestHandler,
+        handler_class=LoggingWSGIRequestHandler,
     ) as httpd:
         LOGGER.info("Foil server listening on http://0.0.0.0:%s", args.port)
         httpd.serve_forever()

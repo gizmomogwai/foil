@@ -1,0 +1,45 @@
+* TODO watch
+** detect start of run and show hr, time in run, distance
+** automatically enable water protect mode
+
+* TODO server
+** add download gpx button
+** 
+
+* Foil
+
+A standalone watchOS app that records a GPS + heart-rate + accelerometer session and
+exports the result as a gzip-compressed GPX file.
+
+** Source files
+
+| File                  | Purpose                                                  |
+|-----------------------+----------------------------------------------------------|
+| ~FoilApp.swift~       | App entry point                                          |
+| ~ContentView.swift~   | Recording UI and entry point into the upload browser     |
+| ~RecordingModels.swift~ | Shared value types and the ~RecordingState~ lifecycle enum |
+| ~WorkoutRecorder.swift~ | Session coordinator: HealthKit, GPS, accelerometer, export |
+| ~GPXExporter.swift~   | Writes ~RecordingData~ to ~Foil-yyyyMMdd-HHmmss.gpx.gz~   |
+| ~UploadBrowserView.swift~ | Local file browser, upload counts, and per-file upload actions |
+
+Each file carries a header comment with full detail on its responsibilities.
+
+** Docs
+
+- ~docs/architecture.md~ – runtime flow, GPX schema, background modes
+- ~docs/data.md~ – all available sensors, update rates, and behaviour under screen-off / water lock
+
+** Build
+
+#+begin_src sh
+rake build
+rake run
+#+end_src
+
+The ~Rakefile~ wraps ~xcodebuild~ for scheme ~Foil~ and defaults ~rake build~ to
+an unsigned ~generic/platform=watchOS~ device build. ~rake run~ rebuilds with code
+signing enabled, auto-detects a connected paired Apple Watch, installs the app via
+~devicectl~, and launches it on the watch.
+
+If you need to change the build destination, configuration, derived data path,
+or pin a specific watch, edit the constants at the top of the ~Rakefile~.

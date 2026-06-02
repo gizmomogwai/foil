@@ -4,12 +4,95 @@
 // files from the watch with a swipe action.
 import Foundation
 import SwiftUI
+import Network
+import Combine
+
+// Inline MdnsDiscoverer to ensure included in build target (avoid separate file not added to Xcode project).
+private final class MdnsDiscoverer {
+    private var browser: NWBrowser?
+    private let queue = DispatchQueue(label: "foil.mdns.browser")
+    let discoveredName = PassthroughSubject<String, Never>()
+
+    func startBrowsing() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.browser != nil { return }
+
+            let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_foil._tcp", domain: nil)
+            let params = NWParameters()
+            let browser = NWBrowser(for: descriptor, using: params)
+
+            browser.browseResultsChangedHandler = { results, _ in
+                for result in results {
+                    let discoveredHost: String? = {
+                        if case let .bonjour(txtRecord) = result.metadata {
+                            return txtRecord["ip"]
+                        }
+
+                        return nil
+                    }()
+
+                    if let discoveredHost {
+                        self.discoveredName.send(discoveredHost)
+                        self.stopBrowsing()
+                        return
+                    }
+                }
+            }
+
+            browser.stateUpdateHandler = { newState in
+                switch newState {
+                case .failed(_), .cancelled:
+                    self.stopBrowsing()
+                default:
+                    break
+                }
+            }
+
+            self.browser = browser
+            browser.start(queue: self.queue)
+        }
+    }
+
+    func stopBrowsing() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.browser?.cancel()
+            self.browser = nil
+        }
+    }
+}
 
 struct UploadBrowserView: View {
     @ObservedObject var model: UploadBrowserModel
 
     var body: some View {
         List {
+            if model.discoveredServerName == nil {
+                HStack {
+                    ProgressView()
+                    Text("Searching for server…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                if let name = model.discoveredServerName {
+                    Button {
+                        model.rediscoverServer()
+                    } label: {
+                        HStack {
+                            Text("Server: \(name)")
+                            Spacer(minLength: 8)
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2)
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             if let inventoryErrorMessage = model.inventoryErrorMessage {
                 Text(inventoryErrorMessage)
                     .font(.caption2)
@@ -42,7 +125,7 @@ struct UploadBrowserView: View {
                         }
                         .buttonStyle(.bordered)
                         .font(.caption2)
-                        .disabled(model.isUploading(entry))
+                        .disabled(model.isUploading(entry) || model.discoveredServerName == nil)
                     }
                     .padding(.vertical, 2)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -60,6 +143,9 @@ struct UploadBrowserView: View {
         .navigationTitle("Uploads")
         .onAppear {
             model.refresh()
+        }
+        .onDisappear {
+            model.stopDiscovery()
         }
     }
 
@@ -97,10 +183,13 @@ final class UploadBrowserModel: ObservableObject {
     @Published private(set) var entries: [LocalDocumentFileEntry] = []
     @Published private(set) var inventoryErrorMessage: String?
     @Published private var uploadStates: [String: UploadState] = [:]
+    @Published var discoveredServerName: String? = nil
 
     private let inventory = LocalDocumentFileInventory()
     private let metadataStore = UploadMetadataStore()
     private let uploader = FoilFileUploader()
+    private let mdns = MdnsDiscoverer()
+    private var mdnsCancellable: AnyCancellable? = nil
 
     func refresh() {
         do {
@@ -113,13 +202,44 @@ final class UploadBrowserModel: ObservableObject {
             entries = []
             inventoryErrorMessage = error.localizedDescription
         }
+
+        // Start discovery when refreshing view
+        startDiscoveryIfNeeded()
+    }
+
+    private func startDiscoveryIfNeeded() {
+        guard discoveredServerName == nil else { return }
+        mdnsCancellable = mdns.discoveredName
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] (name: String) in
+                self?.discoveredServerName = name
+                self?.mdnsCancellable?.cancel()
+                self?.mdnsCancellable = nil
+            }
+        mdns.startBrowsing()
+    }
+
+    func rediscoverServer() {
+        stopDiscovery()
+        discoveredServerName = nil
+        startDiscoveryIfNeeded()
+    }
+
+    func stopDiscovery() {
+        mdns.stopBrowsing()
+        mdnsCancellable?.cancel()
+        mdnsCancellable = nil
     }
 
     func upload(_ entry: LocalDocumentFileEntry) {
         guard !isUploading(entry) else { return }
+        guard let serverHost = discoveredServerName else {
+            startDiscoveryIfNeeded()
+            return
+        }
 
         uploadStates[entry.id] = .uploading
-        uploader.upload(fileAt: entry.url, kind: entry.kind) { [weak self] result in
+        uploader.upload(fileAt: entry.url, kind: entry.kind, serverHost: serverHost) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self else { return }
 
@@ -364,41 +484,51 @@ private final class UploadMetadataStore {
 }
 
 private final class FoilFileUploader {
-    // Edit this URL to point at your Foil server before building.
-    private let serverBaseURL = URL(string: "http://foil.fritz.box:8080")!
-
     func upload(
         fileAt fileURL: URL,
         kind: LocalDocumentFileKind,
+        serverHost: String,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
-        var request = URLRequest(url: uploadEndpoint(for: kind))
-        request.httpMethod = "POST"
-        request.setValue(mimeType(for: kind), forHTTPHeaderField: "Content-Type")
-        // Provide filename for raw POST uploads so server can validate and store file
-        request.setValue(fileURL.lastPathComponent, forHTTPHeaderField: "X-Filename")
+        do {
+            let endpoint = try uploadEndpoint(for: kind, serverHost: serverHost)
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            // Stream file from disk to avoid loading into memory and ensure Content-Length is set.
-            let task = URLSession.shared.uploadTask(with: request, fromFile: fileURL) { _, response, error in
-                if let error {
-                    completion(.failure(error))
-                    return
-                }
+            var request = URLRequest(url: endpoint)
+            request.httpMethod = "POST"
+            request.setValue(mimeType(for: kind), forHTTPHeaderField: "Content-Type")
+            // Provide filename for raw POST uploads so server can validate and store file
+            request.setValue(fileURL.lastPathComponent, forHTTPHeaderField: "X-Filename")
 
-                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if (200...399).contains(statusCode) {
-                    completion(.success(()))
-                } else {
-                    completion(.failure(UploadError.serverResponse(statusCode)))
+            DispatchQueue.global(qos: .userInitiated).async {
+                // Stream file from disk to avoid loading into memory and ensure Content-Length is set.
+                let task = URLSession.shared.uploadTask(with: request, fromFile: fileURL) { _, response, error in
+                    if let error {
+                        completion(.failure(error))
+                        return
+                    }
+
+                    let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if (200...399).contains(statusCode) {
+                        completion(.success(()))
+                    } else {
+                        completion(.failure(UploadError.serverResponse(statusCode)))
+                    }
                 }
+                task.resume()
             }
-            task.resume()
+        } catch {
+            completion(.failure(error))
         }
     }
 
-    private func uploadEndpoint(for kind: LocalDocumentFileKind) -> URL {
-        var endpoint = serverBaseURL.appendingPathComponent("upload")
+    private func uploadEndpoint(for kind: LocalDocumentFileKind, serverHost: String) throws -> URL {
+        // Use the published address directly. No Bonjour host resolution needed.
+        let urlHost = serverHost.contains(":") ? "[\(serverHost)]" : serverHost
+        guard let baseURL = URL(string: "http://\(urlHost):8080") else {
+            throw UploadError.invalidServerHost(serverHost)
+        }
+
+        var endpoint = baseURL.appendingPathComponent("upload")
         if kind == .errorReport {
             endpoint.appendPathComponent("error-report")
         }
@@ -415,10 +545,13 @@ private final class FoilFileUploader {
     }
 
     private enum UploadError: LocalizedError {
+        case invalidServerHost(String)
         case serverResponse(Int)
 
         var errorDescription: String? {
             switch self {
+            case .invalidServerHost(let host):
+                return "Invalid server host: \(host)"
             case .serverResponse(let statusCode):
                 return "Server returned HTTP \(statusCode)."
             }

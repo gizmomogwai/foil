@@ -45,21 +45,17 @@ class LoggingWSGIRequestHandler(WSGIRequestHandler):
     """
 
     def handle(self) -> None:
-        # Log client address at start of request handling
         try:
             host, port = self.client_address
             LOGGER.info("Request start from %s:%s", host, port)
-        except Exception:
-            LOGGER.info("Request start from unknown client")
-        try:
             super().handle()
+            LOGGER.info("Request finished")
         except OSError:
             try:
                 host, port = self.client_address
                 LOGGER.exception("Request processing error from %s:%s", host, port)
             except Exception:
                 LOGGER.exception("Request processing error from unknown client")
-            # Swallow OSError to avoid noisy traceback when client disconnects
             return
 
 
@@ -409,6 +405,7 @@ def save_upload(
     else:
         # Non-multipart uploads (watch, curl without -F) send raw body.
         # Allow client to provide filename via X-Filename or X-File-Name header.
+        LOGGER.info("post upload")
         content_length = None
         cl = request.environ.get("CONTENT_LENGTH")
         if cl:

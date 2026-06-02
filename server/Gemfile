@@ -1,0 +1,4 @@
+source 'https://rubygems.org'
+
+gem 'sinatra'
+# Optional: run with `rackup`/`puma`/`thin` in production

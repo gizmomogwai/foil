@@ -9,155 +9,12 @@ require 'cgi'
 require 'uri'
 require 'time'
 require 'json'
-require 'socket'
 
 disable :protection
 set :host_authorization, { permitted_hosts: [] }
 
 set :bind, '0.0.0.0'
 set :port, Integer(ENV.fetch('PORT', 8080))
-
-def mdns_public_ip
-  interfaces = ZeroConf.service_interfaces
-  ipv4 = interfaces.find { |ifa| ifa.addr&.ipv4? }&.addr&.ip_address
-  return ipv4 if ipv4
-
-  ipv6 = interfaces.find { |ifa| ifa.addr&.ipv6? }&.addr&.ip_address
-  return ipv6 if ipv6
-
-  Socket.gethostname.sub(/\.local\.?$/, "")
-end
-
-# mDNS announce via zeroconf gem
-begin
-  require 'zeroconf'
-
-  # The upstream zeroconf service only binds IPv4 by default. On networks where
-  # Bonjour traffic is exchanged over IPv6, dns-sd can miss the responder until
-  # it happens to query on IPv4. Bind both families when available so discovery
-  # is immediate and stable.
-  module ZeroConf
-    class Service
-      def start
-        ipv4_sock = open_ipv4 Addrinfo.new(Socket.sockaddr_in(Resolv::MDNS::Port, Socket::INADDR_ANY)), Resolv::MDNS::Port
-        mdns_sockets = [ipv4_sock]
-
-        if (iface = service_interfaces.find { |ifa| ifa.addr&.ipv6? })
-          ipv6_sock = open_ipv6(iface.addr, Resolv::MDNS::Port)
-          mdns_sockets << ipv6_sock if ipv6_sock
-        end
-
-        sockets = mdns_sockets + [@rd]
-
-        msg = announcement
-
-        # announce on every socket family we opened
-        mdns_sockets.each { |socket| multicast_send(socket, msg.encode) }
-
-        @started = true
-        @started_callback&.call
-
-        loop do
-          readers, = IO.select(sockets, [], [])
-          next unless readers
-
-          readers.each do |reader|
-            if reader == @rd
-              @rd.close
-              return
-            end
-
-            buf, from = reader.recvfrom 2048
-            msg = begin
-              Resolv::DNS::Message.decode(buf)
-            rescue Resolv::DNS::DecodeError
-              next unless abort_on_malformed_requests
-              @rd.close
-              stop
-              raise
-            end
-
-            has_flags = (buf.getbyte(3) << 8 | buf.getbyte(2)) != 0
-
-            msg.question.each do |name, type|
-              class_type = type::ClassValue & ~MDNS_CACHE_FLUSH
-
-              break unless class_type == 1 || class_type == 255
-
-              unicast = type::ClassValue & PTR::MDNS_UNICAST_RESPONSE > 0
-
-              qn = name.to_s + "."
-
-              res = case qn
-              when DISCOVERY_NAME
-                break if has_flags
-
-                if unicast
-                  dnssd_unicast_answer
-                else
-                  dnssd_multicast_answer
-                end
-              when service
-                if unicast
-                  service_unicast_answer
-                else
-                  service_multicast_answer
-                end
-              when service_name
-                if unicast
-                  service_instance_unicast_answer
-                else
-                  service_instance_multicast_answer
-                end
-              when qualified_host
-                if unicast
-                  name_answer_unicast
-                else
-                  name_answer_multicast
-                end
-              when *subtypes
-                if unicast
-                  subtype_unicast_answer qn
-                else
-                  subtype_multicast_answer qn
-                end
-              else
-                #p [:QUERY2, type, type::ClassValue, name]
-              end
-
-              next unless res
-
-              if unicast
-                unicast_send reader, res.encode, from
-              else
-                multicast_send reader, res.encode
-              end
-            end
-          end
-        end
-      ensure
-        mdns_sockets.each { |socket| multicast_send(socket, disconnect_msg.encode) }
-        sockets.grep(IO).each(&:close)
-      end
-    end
-  end
-
-  Thread.new do
-    begin
-      service_hostname = Socket.gethostname.sub(/\.local\.?$/, "")
-      service_ip = mdns_public_ip
-      name = "Foil uploads (#{service_hostname})"
-      # Publish the reachable IP in TXT so clients can use it directly after browsing.
-      puts "mDNS: Zeroconf registered #{name}/#{service_ip} on port #{settings.port}"
-      service = ZeroConf.service("_foil._tcp.local", settings.port, service_hostname, text: ["ip=#{service_ip}"])
-      sleep
-    rescue => e
-      puts "mDNS (zeroconf) failed: #{e}"
-    end
-  end
-rescue LoadError
-  puts "mDNS: zeroconf gem not installed; add gem 'zeroconf' to Gemfile and run bundle install"
-end
 
 REPO_ROOT = File.expand_path('..', __dir__)
 UPLOADS_DIR = File.expand_path(File.join(__dir__, 'uploads'))
@@ -167,6 +24,13 @@ FileUtils.mkdir_p(UPLOADS_DIR)
 FileUtils.mkdir_p(ERROR_REPORTS_DIR)
 
 helpers do
+  def client_ip
+    forwarded_for = request.env['HTTP_X_FORWARDED_FOR'].to_s.split(',').first&.strip
+    return forwarded_for unless forwarded_for.nil? || forwarded_for.empty?
+
+    request.ip
+  end
+
   def sanitize_name(raw_name)
     name = CGI.unescape(raw_name.to_s)
     return nil if name.empty? || name.include?('/') || name.include?('\\') || %w[. ..].include?(name)
@@ -257,7 +121,7 @@ before do
                   nil
                 end
 
-    logger.info "Request: #{request.request_method} #{request.path} ip=#{request.ip} params=[#{safe_params}] #{file_info}"
+    logger.info "Request: #{request.request_method} #{request.path} client_ip=#{client_ip} params=[#{safe_params}] #{file_info}"
   rescue => e
     logger.error "Logging failure: #{e}"
   end
@@ -278,11 +142,11 @@ post '/upload' do
     dest = File.join(UPLOADS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(upload, dest)
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} bytes=#{bytes}"
     rescue => e
       halt 500, "Read failed: #{e}"
     end
   else
-    puts 2
     content_length = request.content_length ? request.content_length.to_i : nil
     raw_name = request.env['HTTP_X_FILENAME'] || request.env['HTTP_X_FILE_NAME'] || 'upload.gpx.gz'
     safe_name = File.basename(raw_name)
@@ -290,6 +154,7 @@ post '/upload' do
     dest = File.join(UPLOADS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(request.body, dest, content_length)
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} bytes=#{bytes}"
     rescue => e
       halt 400, e.to_s
     end
@@ -306,6 +171,7 @@ post '/upload/error-report' do
     dest = File.join(ERROR_REPORTS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(upload, dest)
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} bytes=#{bytes}"
     rescue => e
       halt 500, "Read failed: #{e}"
     end
@@ -317,6 +183,7 @@ post '/upload/error-report' do
     dest = File.join(ERROR_REPORTS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(request.body, dest, content_length)
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} bytes=#{bytes}"
     rescue => e
       halt 400, e.to_s
     end

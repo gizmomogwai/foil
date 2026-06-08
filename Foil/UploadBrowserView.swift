@@ -4,90 +4,38 @@
 // files from the watch with a swipe action.
 import Foundation
 import SwiftUI
-import Network
-import Combine
-
-// Inline MdnsDiscoverer to ensure included in build target (avoid separate file not added to Xcode project).
-private final class MdnsDiscoverer {
-    private var browser: NWBrowser?
-    private let queue = DispatchQueue(label: "foil.mdns.browser")
-    let discoveredName = PassthroughSubject<String, Never>()
-
-    func startBrowsing() {
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            if self.browser != nil { return }
-
-            let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_foil._tcp", domain: nil)
-            let params = NWParameters()
-            let browser = NWBrowser(for: descriptor, using: params)
-
-            browser.browseResultsChangedHandler = { results, _ in
-                for result in results {
-                    let discoveredHost: String? = {
-                        if case let .bonjour(txtRecord) = result.metadata {
-                            return txtRecord["ip"]
-                        }
-
-                        return nil
-                    }()
-
-                    if let discoveredHost {
-                        self.discoveredName.send(discoveredHost)
-                        self.stopBrowsing()
-                        return
-                    }
-                }
-            }
-
-            browser.stateUpdateHandler = { newState in
-                switch newState {
-                case .failed(_), .cancelled:
-                    self.stopBrowsing()
-                default:
-                    break
-                }
-            }
-
-            self.browser = browser
-            browser.start(queue: self.queue)
-        }
-    }
-
-    func stopBrowsing() {
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            self.browser?.cancel()
-            self.browser = nil
-        }
-    }
-}
 
 struct UploadBrowserView: View {
     @ObservedObject var model: UploadBrowserModel
+    @State private var isEditingServerHost = false
+    @FocusState private var serverHostFieldFocused: Bool
 
     var body: some View {
         List {
-            if model.discoveredServerName == nil {
-                HStack {
-                    ProgressView()
-                    Text("Searching for server…")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                if let name = model.discoveredServerName {
+            Section("Server") {
+                if isEditingServerHost {
+                    TextField("Server host or IP", text: $model.serverHost)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                        .submitLabel(.done)
+                        .focused($serverHostFieldFocused)
+                        .onSubmit {
+                            finishEditingServerHost()
+                        }
+                } else {
                     Button {
-                        model.rediscoverServer()
+                        beginEditingServerHost()
                     } label: {
-                        HStack {
-                            Text("Server: \(name)")
+                        HStack(spacing: 6) {
+                            Text(model.resolvedServerHost ?? "Server host or IP")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Spacer(minLength: 8)
-                            Image(systemName: "arrow.clockwise")
+                            Image(systemName: "pencil")
                                 .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                 }
@@ -125,7 +73,7 @@ struct UploadBrowserView: View {
                         }
                         .buttonStyle(.bordered)
                         .font(.caption2)
-                        .disabled(model.isUploading(entry) || model.discoveredServerName == nil)
+                        .disabled(model.isUploading(entry) || !model.isServerConfigured)
                     }
                     .padding(.vertical, 2)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -144,8 +92,9 @@ struct UploadBrowserView: View {
         .onAppear {
             model.refresh()
         }
-        .onDisappear {
-            model.stopDiscovery()
+        .onChange(of: serverHostFieldFocused) { isFocused in
+            guard isEditingServerHost, !isFocused else { return }
+            finishEditingServerHost()
         }
     }
 
@@ -176,6 +125,19 @@ struct UploadBrowserView: View {
             }
         }
     }
+
+    private func beginEditingServerHost() {
+        isEditingServerHost = true
+        DispatchQueue.main.async {
+            serverHostFieldFocused = true
+        }
+    }
+
+    private func finishEditingServerHost() {
+        model.serverHost = model.resolvedServerHost ?? ""
+        isEditingServerHost = false
+        serverHostFieldFocused = false
+    }
 }
 
 @MainActor
@@ -183,13 +145,20 @@ final class UploadBrowserModel: ObservableObject {
     @Published private(set) var entries: [LocalDocumentFileEntry] = []
     @Published private(set) var inventoryErrorMessage: String?
     @Published private var uploadStates: [String: UploadState] = [:]
-    @Published var discoveredServerName: String? = nil
+    @Published var serverHost: String {
+        didSet {
+            serverSettingsStore.save(serverHost)
+        }
+    }
 
     private let inventory = LocalDocumentFileInventory()
     private let metadataStore = UploadMetadataStore()
+    private let serverSettingsStore = ServerSettingsStore()
     private let uploader = FoilFileUploader()
-    private let mdns = MdnsDiscoverer()
-    private var mdnsCancellable: AnyCancellable? = nil
+
+    init() {
+        self.serverHost = serverSettingsStore.load()
+    }
 
     func refresh() {
         do {
@@ -202,39 +171,11 @@ final class UploadBrowserModel: ObservableObject {
             entries = []
             inventoryErrorMessage = error.localizedDescription
         }
-
-        // Start discovery when refreshing view
-        startDiscoveryIfNeeded()
-    }
-
-    private func startDiscoveryIfNeeded() {
-        guard discoveredServerName == nil else { return }
-        mdnsCancellable = mdns.discoveredName
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] (name: String) in
-                self?.discoveredServerName = name
-                self?.mdnsCancellable?.cancel()
-                self?.mdnsCancellable = nil
-            }
-        mdns.startBrowsing()
-    }
-
-    func rediscoverServer() {
-        stopDiscovery()
-        discoveredServerName = nil
-        startDiscoveryIfNeeded()
-    }
-
-    func stopDiscovery() {
-        mdns.stopBrowsing()
-        mdnsCancellable?.cancel()
-        mdnsCancellable = nil
     }
 
     func upload(_ entry: LocalDocumentFileEntry) {
         guard !isUploading(entry) else { return }
-        guard let serverHost = discoveredServerName else {
-            startDiscoveryIfNeeded()
+        guard let serverHost = resolvedServerHost else {
             return
         }
 
@@ -293,6 +234,37 @@ final class UploadBrowserModel: ObservableObject {
             return true
         }
         return false
+    }
+
+    var resolvedServerHost: String? {
+        let trimmed = serverHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    var isServerConfigured: Bool {
+        resolvedServerHost != nil
+    }
+}
+
+private final class ServerSettingsStore {
+    private let defaults: UserDefaults
+    private let defaultsKey = "Foil.UploadServerHost"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func load() -> String {
+        defaults.string(forKey: defaultsKey) ?? ""
+    }
+
+    func save(_ host: String) {
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(trimmed, forKey: defaultsKey)
+        }
     }
 }
 
@@ -522,7 +494,7 @@ private final class FoilFileUploader {
     }
 
     private func uploadEndpoint(for kind: LocalDocumentFileKind, serverHost: String) throws -> URL {
-        // Use the published address directly. No Bonjour host resolution needed.
+        // Use the configured host/IP directly.
         let urlHost = serverHost.contains(":") ? "[\(serverHost)]" : serverHost
         guard let baseURL = URL(string: "http://\(urlHost):8080") else {
             throw UploadError.invalidServerHost(serverHost)

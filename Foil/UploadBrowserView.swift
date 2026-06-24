@@ -92,7 +92,7 @@ struct UploadBrowserView: View {
         .onAppear {
             model.refresh()
         }
-        .onChange(of: serverHostFieldFocused) { isFocused in
+        .onChange(of: serverHostFieldFocused) { _, isFocused in
             guard isEditingServerHost, !isFocused else { return }
             finishEditingServerHost()
         }

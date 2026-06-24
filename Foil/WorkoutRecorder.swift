@@ -1,23 +1,23 @@
 // WorkoutRecorder.swift
 // Central coordinator for a single recording session. Owns and drives:
 //
-//   HKWorkoutSession / HKLiveWorkoutBuilder – keeps the app alive in the background and
+//   HKWorkoutSession / HKLiveWorkoutBuilder - keeps the app alive in the background and
 //     delivers live heart-rate statistics via HKLiveWorkoutBuilderDelegate.
 //
-//   CLLocationManager – streams GPS fixes at best-navigation accuracy; accepted fixes
-//     (horizontalAccuracy ≤ 50 m) are stored and used to accumulate distance.
+//   CLLocationManager - streams GPS fixes at best-navigation accuracy; accepted fixes
+//     (horizontalAccuracy <= 50 m) are stored and used to accumulate distance.
 //
-//   CMSensorRecorder – asks the OS to buffer accelerometer data for up to 12 hours.
-//     Unlike CMMotionManager, the OS recording continues while the screen is off or
-//     the watch is in water-lock mode. The full batch is retrieved via paged calls to
-//     accelerometerData(from:to:) when the session ends.
+//   CMSensorRecorder - asks the OS to buffer accelerometer data for up to 12 hours.
+//     Unlike CMMotionManager, the OS recording continues while screen is off or the
+//     watch is in water-lock mode. The full batch is retrieved via paged calls to
+//     accelerometerData(from:to:) when session ends.
 //
-// All sample buffers are mutated on a private serial queue (sampleQueue) to prevent
-// concurrent writes from the three independent sensor callbacks.
+// All sample buffers are mutated on private serial queue (sampleQueue) to prevent
+// concurrent writes from independent sensor callbacks.
 //
-// On stop(), WorkoutRecorder finalises HealthKit, retrieves the accelerometer batch,
-// assembles a RecordingData value, and hands it to GPXExporter. The resulting file
-// URL (or any error) is published back to the UI on the main queue.
+// On stop(), WorkoutRecorder finalises HealthKit, retrieves accelerometer batch,
+// assembles RecordingData value, and hands it to GPXExporter. Resulting file URL
+// (or any error) is published back to UI on main queue.
 import Combine
 import CoreLocation
 import CoreMotion
@@ -32,15 +32,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     @Published private(set) var lastExportURL: URL?
     @Published private(set) var exportProgress: Double = 0.0
     @Published private(set) var sessionElapsedText = "00:00"
-    @Published private(set) var flightSummaryText = "00:00 in 0 flights"
-    @Published private(set) var displayedFlightDurationText = "00:00"
-    @Published private(set) var displayedFlightDistanceText = "0 m"
-    @Published private(set) var isFlightActive = false
     @Published var errorMessage: String?
     @Published private(set) var accelerometerWarning: String?
 
-    private static let flightSpeedThreshold: CLLocationSpeed = 8.0 / 3.6
-    private static let flightEndDelay: TimeInterval = 15
     private static let waterLockRetryDelays: [TimeInterval] = [0.5, 1.5, 3.0]
 
     private let healthStore = HKHealthStore()
@@ -64,14 +58,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     private var accumulatedDistance: CLLocationDistance = 0
     private var recordingActive = false
     private var displayTimer: Timer?
-    private var completedFlightDuration: TimeInterval = 0
-    private var flightCount = 0
-    private var activeFlightStartDate: Date?
-    private var activeFlightDistance: CLLocationDistance = 0
-    private var activeFlightPreviousLocation: CLLocation?
-    private var belowFlightSpeedSince: Date?
-    private var displayedFlightDuration: TimeInterval = 0
-    private var displayedFlightDistance: CLLocationDistance = 0
 
     override init() {
         super.init()
@@ -99,7 +85,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         latestHeartRate = nil
         lastExportURL = nil
         exportProgress = 0.0
-        resetFlightDisplayText()
+        resetSessionDisplayText()
         errorMessage = nil
         accelerometerWarning = nil
 
@@ -230,7 +216,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             previousDistanceLocation = nil
             accumulatedDistance = 0
             recordingActive = true
-            resetFlightState()
         }
 
         resetWorkoutSessionLifecycle()
@@ -334,9 +319,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
 
     private func startDisplayTimer() {
         displayTimer?.invalidate()
-        publishFlightDisplaySnapshot(at: Date())
+        publishSessionElapsedSnapshot(at: Date())
         displayTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.publishFlightDisplaySnapshot(at: Date())
+            self?.publishSessionElapsedSnapshot(at: Date())
         }
     }
 
@@ -345,95 +330,21 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         displayTimer = nil
     }
 
-    private func resetFlightDisplayText() {
+    private func resetSessionDisplayText() {
         sessionElapsedText = "00:00"
-        flightSummaryText = "00:00 in 0 flights"
-        displayedFlightDurationText = "00:00"
-        displayedFlightDistanceText = "0 m"
-        isFlightActive = false
     }
 
-    private func resetFlightState() {
-        completedFlightDuration = 0
-        flightCount = 0
-        activeFlightStartDate = nil
-        activeFlightDistance = 0
-        activeFlightPreviousLocation = nil
-        belowFlightSpeedSince = nil
-        displayedFlightDuration = 0
-        displayedFlightDistance = 0
-    }
-
-    private func publishFlightDisplaySnapshot(at now: Date) {
+    private func publishSessionElapsedSnapshot(at now: Date) {
         sampleQueue.async { [weak self] in
             guard let self else { return }
 
             let sessionElapsed = self.recordingStartDate.map { max(0, now.timeIntervalSince($0)) } ?? 0
-            let activeFlightDuration = self.activeFlightStartDate.map { max(0, now.timeIntervalSince($0)) } ?? 0
-            let totalFlightDuration = self.completedFlightDuration + activeFlightDuration
-            let displayedDuration = self.activeFlightStartDate == nil
-                ? self.displayedFlightDuration
-                : activeFlightDuration
-            let displayedDistance = self.activeFlightStartDate == nil
-                ? self.displayedFlightDistance
-                : self.activeFlightDistance
-            let flightCount = self.flightCount
-            let isFlightActive = self.activeFlightStartDate != nil
 
             DispatchQueue.main.async {
                 guard self.state == .recording || self.state == .stopping else { return }
                 self.sessionElapsedText = Self.formatDuration(sessionElapsed)
-                self.flightSummaryText = "\(Self.formatDuration(totalFlightDuration)) / \(flightCount)"
-                self.displayedFlightDurationText = Self.formatDuration(displayedDuration)
-                self.displayedFlightDistanceText = Self.formatDistance(displayedDistance)
-                self.isFlightActive = isFlightActive
             }
         }
-    }
-
-    private func updateFlightState(with location: CLLocation) {
-        let isAboveFlightSpeed = location.speed >= Self.flightSpeedThreshold
-
-        if activeFlightStartDate == nil {
-            guard isAboveFlightSpeed else { return }
-            flightCount += 1
-            activeFlightStartDate = location.timestamp
-            activeFlightDistance = 0
-            activeFlightPreviousLocation = location
-            belowFlightSpeedSince = nil
-            displayedFlightDuration = 0
-            displayedFlightDistance = 0
-            return
-        }
-
-        if let previous = activeFlightPreviousLocation {
-            let delta = location.distance(from: previous)
-            if delta >= 0, delta < 200 {
-                activeFlightDistance += delta
-            }
-        }
-        activeFlightPreviousLocation = location
-
-        if isAboveFlightSpeed {
-            belowFlightSpeedSince = nil
-        } else if belowFlightSpeedSince == nil {
-            belowFlightSpeedSince = location.timestamp
-        }
-
-        guard let flightStart = activeFlightStartDate,
-              let belowSpeedDate = belowFlightSpeedSince,
-              location.timestamp.timeIntervalSince(belowSpeedDate) >= Self.flightEndDelay else {
-            return
-        }
-
-        let flightDuration = max(0, location.timestamp.timeIntervalSince(flightStart))
-        completedFlightDuration += flightDuration
-        displayedFlightDuration = flightDuration
-        displayedFlightDistance = activeFlightDistance
-        activeFlightStartDate = nil
-        activeFlightDistance = 0
-        activeFlightPreviousLocation = nil
-        belowFlightSpeedSince = nil
     }
 
     private static func formatDuration(_ duration: TimeInterval) -> String {
@@ -447,14 +358,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         }
 
         return String(format: "%02d:%02d", minutes, seconds)
-    }
-
-    private static func formatDistance(_ distance: CLLocationDistance) -> String {
-        if distance >= 1_000 {
-            return String(format: "%.2f km", distance / 1_000)
-        }
-
-        return "\(Int(distance.rounded())) m"
     }
 
     private func fetchAccelerometerSamples(from start: Date, to end: Date) -> [AccelerationSample] {
@@ -557,7 +460,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
 
             let sample = LocationSample(location: location)
             self.locationSamples.append(sample)
-            self.updateFlightState(with: location)
 
             if let previousLocation = self.previousDistanceLocation {
                 let delta = location.distance(from: previousLocation)

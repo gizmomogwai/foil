@@ -1,7 +1,7 @@
 // ContentView.swift
-// Watch face UI. Displays the recording controls and a large live flight readout
-// while recording. Completion and error messages appear below the controls once a
-// recording finishes.
+// Watch face UI. Shows the recording controls and a large live heart-rate + time
+// readout while recording. Completion and error messages appear below controls
+// once a recording finishes.
 // After a successful recording an Upload button is shown to send the .gpx.gz to
 // the configured Foil server on the local network.
 import SwiftUI
@@ -49,12 +49,7 @@ struct ContentView: View {
                             .font(.caption)
 
                     case .recording:
-                        RecordingMetricsView(recorder: recorder)
-
-                        Button(role: .destructive, action: recorder.stop) {
-                            Label("Stop", systemImage: "stop.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
+                        RecordingSwipeView(recorder: recorder)
 
                     case .stopping:
                         ProgressView("Saving…", value: recorder.exportProgress)
@@ -110,45 +105,74 @@ struct ContentView: View {
     }
 }
 
-private struct RecordingMetricsView: View {
+private struct RecordingLiveView: View {
     @ObservedObject var recorder: WorkoutRecorder
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                MetricReadout(label: "hr", value: recorder.heartRateText ?? "--", size: 20)
-                MetricReadout(label: "time", value: recorder.displayedFlightDurationText, size: 20)
-                MetricReadout(label: "dist", value: recorder.displayedFlightDistanceText, size: 20)
+        VStack(spacing: 10) {
+            VStack(spacing: 0) {
+                Text("♥ \(recorder.heartRateText ?? "--")")
+                    .font(.system(size: 42, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                Text("heart rate")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                MetricReadout(label: "total", value: recorder.sessionElapsedText, size: 20)
-                MetricReadout(label: "flight", value: recorder.flightSummaryText, size: 20)
+            VStack(spacing: 0) {
+                Text(recorder.sessionElapsedText)
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("total time")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-private struct MetricReadout: View {
-    let label: String
-    let value: String
-    let size: CGFloat
+private struct RecordingStopView: View {
+    let stopAction: () -> Void
 
     var body: some View {
-        VStack(spacing: 1) {
-            Text(value)
-                .font(.system(size: size, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        VStack {
+            Spacer()
+
+            Button(role: .destructive, action: stopAction) {
+                Label("Stop", systemImage: "stop.fill")
+                    .font(.headline)
+            }
+            .buttonStyle(.borderedProminent)
+
+            Spacer()
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct RecordingSwipeView: View {
+    @ObservedObject var recorder: WorkoutRecorder
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    RecordingLiveView(recorder: recorder)
+                        .frame(width: proxy.size.width)
+
+                    RecordingStopView(stopAction: recorder.stop)
+                        .frame(width: proxy.size.width)
+                }
+                .frame(height: proxy.size.height)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(height: 140)
     }
 }
 

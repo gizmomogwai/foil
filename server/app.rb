@@ -19,6 +19,7 @@ set :port, Integer(ENV.fetch('PORT', 8080))
 REPO_ROOT = File.expand_path('..', __dir__)
 UPLOADS_DIR = File.expand_path(File.join(__dir__, 'uploads'))
 ERROR_REPORTS_DIR = File.join(UPLOADS_DIR, 'error-reports')
+RecordingEntry = Struct.new(:name, :size_label, keyword_init: true)
 
 FileUtils.mkdir_p(UPLOADS_DIR)
 FileUtils.mkdir_p(ERROR_REPORTS_DIR)
@@ -78,6 +79,28 @@ helpers do
     File.join(File.dirname(source_path), "#{stem}.html")
   end
 
+  def plain_recording_download_name(name)
+    name.sub(/\.gz\z/, '')
+  end
+
+  def list_recordings(directory)
+    recordings = Dir.children(directory).filter_map do |file_name|
+      path = File.join(directory, file_name)
+      next unless File.file?(path) && is_recording_file_name?(file_name)
+
+      RecordingEntry.new(
+        name: file_name,
+        size_label: format_size_mb(File.size(path))
+      )
+    end
+
+    recordings.sort_by(&:name).reverse
+  end
+
+  def format_size_mb(bytes)
+    format('%.1f MB', bytes / 1_000_000.0)
+  end
+
   def atomic_write_upload(io, dest, expected_length = nil)
     tmp = "#{dest}.tmp-#{Process.pid}-#{Time.now.to_i}"
     File.open(tmp, 'wb') do |f|
@@ -128,7 +151,7 @@ before do
 end
 
 get '/' do
-  recordings = Dir.children(UPLOADS_DIR).select { |f| File.file?(File.join(UPLOADS_DIR, f)) && is_recording_file_name?(f) }.sort.reverse
+  recordings = list_recordings(UPLOADS_DIR)
   error_reports = Dir.children(ERROR_REPORTS_DIR).select { |f| File.file?(File.join(ERROR_REPORTS_DIR, f)) && is_error_report_file_name?(f) }.sort.reverse
   erb :index, locals: {recordings: recordings, error_reports: error_reports}
 end
@@ -142,7 +165,7 @@ post '/upload' do
     dest = File.join(UPLOADS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(upload, dest)
-      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} bytes=#{bytes}"
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} size=#{format_size_mb(bytes)}"
     rescue => e
       halt 500, "Read failed: #{e}"
     end
@@ -154,7 +177,7 @@ post '/upload' do
     dest = File.join(UPLOADS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(request.body, dest, content_length)
-      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} bytes=#{bytes}"
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload filename=#{safe_name.inspect} size=#{format_size_mb(bytes)}"
     rescue => e
       halt 400, e.to_s
     end
@@ -171,7 +194,7 @@ post '/upload/error-report' do
     dest = File.join(ERROR_REPORTS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(upload, dest)
-      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} bytes=#{bytes}"
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} size=#{format_size_mb(bytes)}"
     rescue => e
       halt 500, "Read failed: #{e}"
     end
@@ -183,7 +206,7 @@ post '/upload/error-report' do
     dest = File.join(ERROR_REPORTS_DIR, safe_name)
     begin
       bytes = atomic_write_upload(request.body, dest, content_length)
-      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} bytes=#{bytes}"
+      logger.info "Upload saved: client_ip=#{client_ip} path=/upload/error-report filename=#{safe_name.inspect} size=#{format_size_mb(bytes)}"
     rescue => e
       halt 400, e.to_s
     end
@@ -267,13 +290,13 @@ get '/download/error-report/:raw_name' do
   send_file path, filename: safe_name, type: 'text/plain; charset=utf-8', disposition: 'attachment'
 end
 
-get '/download/plain/:raw_name' do
+get '/download/gpx/:raw_name' do
   safe_name = sanitize_name(params[:raw_name])
   halt 404, "File not found" unless safe_name
   path = File.join(UPLOADS_DIR, safe_name)
   halt 404, "File not found" unless File.exist?(path)
   content_type 'application/gpx+xml; charset=utf-8'
-  headers 'Content-Encoding' => 'gzip', 'Content-Disposition' => %(attachment; filename="#{safe_name}")
+  headers 'Content-Encoding' => 'gzip', 'Content-Disposition' => %(attachment; filename="#{plain_recording_download_name(safe_name)}")
   send_file path
 end
 

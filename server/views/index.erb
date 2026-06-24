@@ -18,16 +18,17 @@
     <p class="muted">No recordings</p>
   <% else %>
     <table>
-      <tr><th>File</th><th>Actions</th></tr>
-      <% recordings.each do |f| %>
+      <tr><th>File</th><th>Size</th><th>Actions</th></tr>
+      <% recordings.each do |recording| %>
         <tr>
-          <td><a href="/files/<%= URI.encode_www_form_component(f) %>"><%= CGI.escapeHTML(f) %></a></td>
+          <td><a href="/files/<%= URI.encode_www_form_component(recording.name) %>"><%= CGI.escapeHTML(recording.name) %></a></td>
+          <td><%= CGI.escapeHTML(recording.size_label) %></td>
           <td>
-            <a href="/download/<%= URI.encode_www_form_component(f) %>">Download</a>
+            <a href="/download/<%= URI.encode_www_form_component(recording.name) %>">Download gpx.gz</a>
             &nbsp;|
-            <a href="/download/plain/<%= URI.encode_www_form_component(f) %>">Download (plain)</a>
+            <a href="/download/gpx/<%= URI.encode_www_form_component(recording.name) %>">Download gpx</a>
             &nbsp;|
-            <form method="post" action="/delete/<%= URI.encode_www_form_component(f) %>" style="display:inline">
+            <form method="post" action="/delete/<%= URI.encode_www_form_component(recording.name) %>" style="display:inline">
               <button type="submit">Delete</button>
             </form>
           </td>

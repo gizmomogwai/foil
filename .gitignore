@@ -19,3 +19,5 @@ data/*.html
 *.py[cod]
 server/.venv/
 .derived-data/
+
+video_analyzer

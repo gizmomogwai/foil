@@ -260,6 +260,67 @@ def _collect_samples(
     return heart_rates, accelerations
 
 
+def to_pumpfoil_bytes(data: bytes) -> bytes:
+    """Return a pumpfoil.org-compatible GPX (uncompressed, plain XML).
+
+    Changes made vs. the native format:
+    - Decompresses gzip input.
+    - Injects <gpxtpx:hr> on each trkpt from <foil:heartRate> readings
+      (nearest by timestamp) when the trkpt doesn't already have one.
+    - Removes <foil:heartRate> elements (pumpfoil.org ignores them anyway).
+    """
+    if data[:2] == b"\x1f\x8b":
+        with gzip.GzipFile(fileobj=BytesIO(data)) as fh:
+            data = fh.read()
+
+    ET.register_namespace("", "http://www.topografix.com/GPX/1/1")
+    ET.register_namespace("gpxtpx", "http://www.garmin.com/xmlschemas/TrackPointExtension/v1")
+    ET.register_namespace("foil", "urn:foil:gpx:1")
+
+    root = ET.fromstring(data)
+    _foil = "urn:foil:gpx:1"
+    _tpx = "http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+    _gpx = "http://www.topografix.com/GPX/1/1"
+
+    parent_map = {child: parent for parent in root.iter() for child in parent}
+
+    hr_readings: list[tuple[float, float]] = []
+    hr_els_to_remove: list[tuple[ET.Element, ET.Element]] = []
+    for el in root.iter(f"{{{_foil}}}heartRate"):
+        t_str, bpm_str = el.get("time"), el.get("bpm")
+        if t_str and bpm_str:
+            hr_readings.append((_parse_iso(t_str).timestamp(), float(bpm_str)))
+        parent = parent_map.get(el)
+        if parent is not None:
+            hr_els_to_remove.append((parent, el))
+    hr_readings.sort(key=lambda r: r[0])
+
+    for trkpt in root.iter(f"{{{_gpx}}}trkpt"):
+        if trkpt.find(f".//{{{_tpx}}}hr") is not None:
+            continue
+        if not hr_readings:
+            continue
+        time_el = trkpt.find(f"{{{_gpx}}}time")
+        if time_el is None or not time_el.text:
+            continue
+        t = _parse_iso(time_el.text.strip()).timestamp()
+        nearest_bpm = min(hr_readings, key=lambda r: abs(r[0] - t))[1]
+
+        ext = trkpt.find(f"{{{_gpx}}}extensions")
+        if ext is None:
+            ext = ET.SubElement(trkpt, f"{{{_gpx}}}extensions")
+        tpe = ext.find(f"{{{_tpx}}}TrackPointExtension")
+        if tpe is None:
+            tpe = ET.SubElement(ext, f"{{{_tpx}}}TrackPointExtension")
+        hr_el = ET.SubElement(tpe, f"{{{_tpx}}}hr")
+        hr_el.text = str(round(nearest_bpm))
+
+    for parent, el in hr_els_to_remove:
+        parent.remove(el)
+
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
 def _dedupe_heart_rates(heart_rates: Iterable[HeartRate]) -> list[HeartRate]:
     deduped: list[HeartRate] = []
     seen: set[tuple[float, float]] = set()

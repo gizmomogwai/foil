@@ -28,6 +28,8 @@
             &nbsp;|
             <a href="/download/gpx/<%= URI.encode_www_form_component(recording.name) %>">Download gpx</a>
             &nbsp;|
+            <a href="/download/pumpfoil/<%= URI.encode_www_form_component(recording.name) %>">Download for pumpfoil.org</a>
+            &nbsp;|
             <form method="post" action="/delete/<%= URI.encode_www_form_component(recording.name) %>" style="display:inline">
               <button type="submit">Delete</button>
             </form>

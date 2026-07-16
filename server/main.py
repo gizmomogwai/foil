@@ -238,6 +238,25 @@ def create_app(state: AppState) -> Bottle:
             content_encoding="gzip",
         )
 
+    @app.get("/download/pumpfoil/<raw_name:path>")
+    def download_recording_pumpfoil(raw_name: str) -> HTTPResponse:
+        resolved = resolve_recording_path(state, raw_name)
+        if resolved is None:
+            return text_response(HTTPStatus.NOT_FOUND, "File not found")
+
+        safe_name, path = resolved
+        try:
+            body = gpx.to_pumpfoil_bytes(path.read_bytes())
+        except (OSError, ValueError) as exc:
+            return text_response(HTTPStatus.INTERNAL_SERVER_ERROR, f"Convert error: {exc}")
+
+        pumpfoil_name = safe_name.removesuffix(".gz")
+        return download_response(
+            safe_name=pumpfoil_name,
+            body=body,
+            content_type="application/gpx+xml; charset=utf-8",
+        )
+
     @app.get("/download/<raw_name:path>")
     def download_recording(raw_name: str) -> HTTPResponse:
         resolved = resolve_recording_path(state, raw_name)

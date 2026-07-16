@@ -300,6 +300,22 @@ get '/download/gpx/:raw_name' do
   send_file path
 end
 
+get '/download/pumpfoil/:raw_name' do
+  safe_name = sanitize_name(params[:raw_name])
+  halt 404, "File not found" unless safe_name && is_recording_file_name?(safe_name)
+  source = File.join(UPLOADS_DIR, safe_name)
+  halt 404, "File not found" unless File.exist?(source)
+  stdout, stderr, status = Open3.capture3({'PYTHONUNBUFFERED' => '1'}, 'server/.venv/bin/python3', '-m', 'server.gen_pumpfoil', source, chdir: REPO_ROOT)
+  unless status.success?
+    logger.error "gen_pumpfoil stderr: #{stderr}"
+    halt 500, "Convert error: #{stderr}"
+  end
+  download_name = plain_recording_download_name(safe_name)
+  content_type 'application/gpx+xml; charset=utf-8'
+  headers 'Content-Disposition' => %(attachment; filename="#{download_name}")
+  body stdout
+end
+
 get '/download/:raw_name' do
   safe_name = sanitize_name(params[:raw_name])
   halt 404, "File not found" unless safe_name

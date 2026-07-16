@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
@@ -39,6 +39,7 @@ PUMP_MIN_HEIGHT_G = 1.2
 PUMP_MIN_DISTANCE_S = 0.30
 PUMP_MIN_PROMINENCE = 0.15
 PUMP_RATE_SIGMA_S = 5.0
+GLIDE_MIN_PUMP_GAP_S = 2.0
 
 RUN_MIN_SPEED_KMH = 5.0
 RUN_MERGE_GAP_S = 15.0
@@ -101,12 +102,23 @@ class RunSummary:
     duration_s: float
     distance_m: float
     pump_count: int
+    glide_count: int = 0
+    glide_duration_s: float = 0.0
+
+
+@dataclass(slots=True, frozen=True)
+class GlideSummary:
+    start: datetime
+    end: datetime
+    duration_s: float
 
 
 @dataclass(slots=True, frozen=True)
 class PlotSummary:
     pump_count: int
     runs: tuple[RunSummary, ...]
+    glide_count: int = 0
+    glides: tuple[GlideSummary, ...] = ()
 
 
 def detect_pumps(mags: np.ndarray, ts_sec: np.ndarray, fs: float) -> np.ndarray:
@@ -158,6 +170,36 @@ def detect_runs(locations: Sequence[Location]) -> list[dict[str, datetime]]:
         for start, end in merged
         if (end - start).total_seconds() >= RUN_MIN_DURATION_S
     ]
+
+
+def detect_glides(
+    runs: Sequence[dict[str, datetime]],
+    pump_times: Sequence[datetime],
+    *,
+    min_gap_s: float = GLIDE_MIN_PUMP_GAP_S,
+) -> list[dict[str, datetime]]:
+    glides: list[dict[str, datetime]] = []
+    min_gap = timedelta(seconds=min_gap_s)
+
+    for run in runs:
+        run_start = run["start"]
+        run_end = run["end"]
+        window_start = run_start
+        relevant_pumps = [
+            pump_time for pump_time in pump_times if run_start <= pump_time <= run_end
+        ]
+
+        for pump_time in relevant_pumps:
+            glide_start = window_start + min_gap
+            if pump_time > glide_start:
+                glides.append({"start": glide_start, "end": pump_time})
+            window_start = pump_time
+
+        glide_start = window_start + min_gap
+        if run_end > glide_start:
+            glides.append({"start": glide_start, "end": run_end})
+
+    return glides
 
 
 def default_html_output_path(source_path: Path) -> Path:
@@ -288,6 +330,7 @@ def build_recording_layout(
     heart_main_plots = []
     accel_main_plots = []
     accel_detail_plots = []
+    glide_main_plots = []
     start_time, end_time = _recording_time_bounds(recording)
     shared_time_range = None
     if start_time is not None and end_time is not None:
@@ -306,6 +349,7 @@ def build_recording_layout(
     runs = detect_runs(recording.locations)
     pump_idx = np.array([], dtype=int)
     pump_times_all: list[datetime] = []
+    glides: list[dict[str, datetime]] = []
     run_overlay_specs: list[tuple[ColumnDataSource, ColumnDataSource, str]] = []
     pump_events_source = None
     pump_count_full_source = None
@@ -446,6 +490,7 @@ def build_recording_layout(
         plot.legend.click_policy = "hide"
 
         run_colors = [zenburn.CYAN, zenburn.YELLOW]
+        glide_colors = [zenburn.GREEN_SOFT, zenburn.CYAN_SOFT]
 
         def _add_run_bands(fig):
             for index, run in enumerate(runs):
@@ -459,7 +504,20 @@ def build_recording_layout(
                     )
                 )
 
+        def _add_glide_bands(fig):
+            for index, glide in enumerate(glides):
+                fig.add_layout(
+                    BoxAnnotation(
+                        left=glide["start"].timestamp() * 1000,
+                        right=glide["end"].timestamp() * 1000,
+                        fill_color=glide_colors[index % len(glide_colors)],
+                        fill_alpha=0.16,
+                        line_color=None,
+                    )
+                )
+
         _add_run_bands(plot)
+        _add_glide_bands(plot)
         plot.add_tools(
             _hover(
                 [
@@ -623,6 +681,60 @@ def build_recording_layout(
                 data={"xms": [pump_time.timestamp() * 1000 for pump_time in pump_times]}
             )
 
+        glides = detect_glides(runs, pump_times_all)
+        glide_times = [glide["start"] for glide in glides]
+        glide_ends = [glide["end"] for glide in glides]
+        glide_centers = [
+            glide["start"] + (glide["end"] - glide["start"]) / 2 for glide in glides
+        ]
+        glide_durations = [
+            max(0.0, (glide["end"] - glide["start"]).total_seconds())
+            for glide in glides
+        ]
+        glide_labels = [_format_duration_seconds(duration) for duration in glide_durations]
+        glide_source = ColumnDataSource(
+            data={
+                "x": glide_times,
+                "xms": [time.timestamp() * 1000 for time in glide_times],
+                "left": glide_times,
+                "right": glide_ends,
+                "center": glide_centers,
+                "y": [1.0] * len(glides),
+                "label_y": [1.08] * len(glides),
+                "duration_s": glide_durations,
+                "duration_label": glide_labels,
+            }
+        )
+        glide_overlay_source = ColumnDataSource(data=_copy_source_data(glide_source))
+        plot = _make_fig("Glide Phases", "glide")
+        plot.hbar(
+            y="y",
+            left="left",
+            right="right",
+            height=0.45,
+            source=glide_overlay_source,
+            color=zenburn.GREEN_SOFT,
+            alpha=0.85,
+        )
+        plot.text(
+            "center",
+            "label_y",
+            text="duration_label",
+            source=glide_overlay_source,
+            text_align="center",
+            text_baseline="bottom",
+            text_color=zenburn.YELLOW,
+            text_font_size="9pt",
+        )
+        run_overlay_specs.append((glide_source, glide_overlay_source, "xms"))
+        _add_run_bands(plot)
+        _add_glide_bands(plot)
+        plot.add_tools(_hover([("duration", "@duration_label")]))
+        _register_plot(plot, glide_main_plots)
+
+        for plot in [*speed_main_plots, *speed_detail_plots, *accel_main_plots]:
+            _add_glide_bands(plot)
+
     run_summaries = tuple(
         RunSummary(
             start=run["start"],
@@ -636,10 +748,32 @@ def build_recording_layout(
                 for pump_time in pump_times_all
                 if run["start"] <= pump_time <= run["end"]
             ),
+            glide_count=sum(
+                1
+                for glide in glides
+                if run["start"] <= glide["start"] and glide["end"] <= run["end"]
+            ),
+            glide_duration_s=sum(
+                max(0.0, (glide["end"] - glide["start"]).total_seconds())
+                for glide in glides
+                if run["start"] <= glide["start"] and glide["end"] <= run["end"]
+            ),
         )
         for run in runs
     )
-    summary = PlotSummary(pump_count=int(len(pump_idx)), runs=run_summaries)
+    summary = PlotSummary(
+        pump_count=int(len(pump_idx)),
+        runs=run_summaries,
+        glide_count=len(glides),
+        glides=tuple(
+            GlideSummary(
+                start=glide["start"],
+                end=glide["end"],
+                duration_s=max(0.0, (glide["end"] - glide["start"]).total_seconds()),
+            )
+            for glide in glides
+        ),
+    )
 
     total_distance_m = (
         _track_distance_m(recording.locations) if recording.locations else None
@@ -863,6 +997,7 @@ def build_recording_layout(
     for toggle_label, section_title, main_plots, detail_plots in (
         ("♥ Heart", "Heart Rate", heart_main_plots, ()),
         ("🪠 Accel", "Acceleration & Pumps", accel_main_plots, accel_detail_plots),
+        ("🪁 Glide", "Glides", glide_main_plots, ()),
         ("⚡ Speed", "Speed", speed_main_plots, speed_detail_plots),
     ):
         if not main_plots:
@@ -1000,6 +1135,9 @@ def _make_run_stats_layout(
     pump_counts = [str(summary.pump_count)] + [
         str(run.pump_count) for run in summary.runs
     ]
+    glide_counts = [str(summary.glide_count)] + [
+        str(run.glide_count) for run in summary.runs
+    ]
     start_ms = [start_time.timestamp() * 1000] + [
         run.start.timestamp() * 1000 for run in summary.runs
     ]
@@ -1012,6 +1150,7 @@ def _make_run_stats_layout(
             "duration": durations,
             "distance": distances,
             "pump_count": pump_counts,
+            "glide_count": glide_counts,
             "start_ms": start_ms,
             "end_ms": end_ms,
         }
@@ -1023,6 +1162,7 @@ def _make_run_stats_layout(
             TableColumn(field="duration", title="Duration"),
             TableColumn(field="distance", title="Distance"),
             TableColumn(field="pump_count", title="Pumps"),
+            TableColumn(field="glide_count", title="Glides"),
         ],
         selectable=True,
         reorderable=False,
@@ -1072,6 +1212,7 @@ def _summary_items(
         ("Max speed", _format_speed(max_speed)),
         ("Max heart rate", _format_heart_rate(max_heart_rate)),
         ("Runs", str(len(summary.runs))),
+        ("Glides", str(summary.glide_count)),
         ("Pumps", str(summary.pump_count)),
     ]
 

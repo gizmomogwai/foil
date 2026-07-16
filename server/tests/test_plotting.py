@@ -11,6 +11,7 @@ from server.geocoding import ResolvedTrackLocation
 from server.gpx import Acceleration, HeartRate, Location, Recording
 from server.gpx import TrackCenter
 from server.plotting import _gps_distance_speed_kmh, build_recording_layout
+from server.plotting import detect_glides
 
 
 class BuildRecordingLayoutTests(unittest.TestCase):
@@ -80,7 +81,7 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         layout, _ = build_recording_layout(recording)
 
         self.assertIsInstance(layout, Column)
-        self.assertEqual(len(layout.children), 7)
+        self.assertEqual(len(layout.children), 8)
         self.assertIsInstance(layout.children[0], Div)
         self.assertIn("Rough Data", layout.children[0].text)
         self.assertIn("<table", layout.children[0].text)
@@ -99,6 +100,7 @@ class BuildRecordingLayoutTests(unittest.TestCase):
                 "Duration",
                 "Distance",
                 "Pumps",
+                "Glides",
             ],
         )
         self.assertEqual(
@@ -113,6 +115,9 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         )
         self.assertEqual(
             layout.children[1].children[1].source.data["pump_count"], ["1", "1"]
+        )
+        self.assertEqual(
+            layout.children[1].children[1].source.data["glide_count"], ["1", "1"]
         )
         run_table_callback = (
             layout.children[1]
@@ -134,6 +139,7 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         self.assertIn("next.x.push(eventTime);", run_table_callback)
         self.assertIn("next.x.push(effectiveEndMs);", run_table_callback)
         self.assertNotIn("new Date(", run_table_callback)
+        self.assertIn("glide_count", run_table_callback)
         self.assertEqual(layout.children[2].title.text, "Track Map")
         map_overlay_renderers = [
             renderer
@@ -150,7 +156,7 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         self.assertIsInstance(layout.children[3], Row)
         self.assertEqual(
             [child.label for child in layout.children[3].children],
-            ["♥ Heart", "🪠 Accel", "⚡ Speed"],
+            ["♥ Heart", "🪠 Accel", "🪁 Glide", "⚡ Speed"],
         )
         self.assertTrue(
             all(isinstance(child, Toggle) for child in layout.children[3].children)
@@ -179,13 +185,27 @@ class BuildRecordingLayoutTests(unittest.TestCase):
 
         self.assertIsInstance(layout.children[6], Column)
         self.assertFalse(layout.children[6].visible)
+        self.assertEqual(layout.children[6].children[1].title.text, "Glide Phases")
+        glide_hover_tools = [
+            tool
+            for tool in layout.children[6].children[1].tools
+            if isinstance(tool, HoverTool)
+        ]
+        self.assertEqual(glide_hover_tools[0].tooltips, [("time", "@x{%H:%M:%S.%3N}"), ("duration", "@duration_label")])
         self.assertEqual(
-            layout.children[6].children[1].title.text,
+            layout.children[6].children[1].renderers[0].data_source.data["duration_label"],
+            ["2s", "3s"],
+        )
+
+        self.assertIsInstance(layout.children[7], Column)
+        self.assertFalse(layout.children[7].visible)
+        self.assertEqual(
+            layout.children[7].children[1].title.text,
             "Speed   ·   click to set reference time and map marker",
         )
         speed_overlay_renderers = [
             renderer
-            for renderer in layout.children[6].children[1].renderers
+            for renderer in layout.children[7].children[1].renderers
             if getattr(getattr(renderer, "glyph", None), "line_color", None)
             == zenburn.YELLOW
         ]
@@ -197,12 +217,12 @@ class BuildRecordingLayoutTests(unittest.TestCase):
         )
         speed_legend_labels = [
             item.label["value"]
-            for item in layout.children[6].children[1].legend[0].items
+            for item in layout.children[7].children[1].legend[0].items
         ]
         self.assertEqual(speed_legend_labels, ["Watch speed", "GPS distance speed"])
         speed_hover_tools = [
             tool
-            for tool in layout.children[6].children[1].tools
+            for tool in layout.children[7].children[1].tools
             if isinstance(tool, HoverTool)
         ]
         self.assertEqual(len(speed_hover_tools), 1)
@@ -215,18 +235,31 @@ class BuildRecordingLayoutTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("Δt", str(speed_hover_tools[0].tooltips))
-        self.assertIsInstance(layout.children[6].children[2], Toggle)
-        self.assertEqual(layout.children[6].children[2].label, "Details (3)")
-        self.assertIsInstance(layout.children[6].children[3], Column)
-        self.assertFalse(layout.children[6].children[3].visible)
+        self.assertIsInstance(layout.children[7].children[2], Toggle)
+        self.assertEqual(layout.children[7].children[2].label, "Details (3)")
+        self.assertIsInstance(layout.children[7].children[3], Column)
+        self.assertFalse(layout.children[7].children[3].visible)
         self.assertEqual(
-            [child.title.text for child in layout.children[6].children[3].children],
+            [child.title.text for child in layout.children[7].children[3].children],
             [
                 "Speed EMA  (τ = 3 s, α = 1.000)",
                 "Speed Savitzky-Golay  (window ≈ 180.0 s, order 2)",
                 "Speed Gaussian  (σ ≈ 2.0 s)",
             ],
         )
+
+    def test_detect_glides_starts_after_two_seconds_without_pumping(self):
+        start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
+        runs = [{"start": start, "end": start + timedelta(seconds=10)}]
+        pump_times = [start + timedelta(seconds=1), start + timedelta(seconds=5)]
+
+        glides = detect_glides(runs, pump_times)
+
+        self.assertEqual(len(glides), 2)
+        self.assertEqual(glides[0]["start"], start + timedelta(seconds=3))
+        self.assertEqual(glides[0]["end"], start + timedelta(seconds=5))
+        self.assertEqual(glides[1]["start"], start + timedelta(seconds=7))
+        self.assertEqual(glides[1]["end"], start + timedelta(seconds=10))
 
     def test_gps_distance_speed_matches_constant_motion_track(self):
         start = datetime(2026, 5, 11, 10, 0, 5, tzinfo=timezone.utc)
